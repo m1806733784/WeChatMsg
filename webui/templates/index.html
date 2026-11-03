@@ -28,16 +28,44 @@
         <svg class="icon-spin" id="syncIcon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>
         <span>立即同步</span>
       </button>
-      <label class="auto-toggle" title="开启后自动定时同步">
-        <input type="checkbox" id="autoChk">
-        <span class="switch"></span>
-        <span class="auto-label">自动</span>
-      </label>
-      <select id="intervalSel" class="interval-sel" title="自动同步间隔">
-        <option value="30">30秒</option>
-        <option value="60" selected>1分钟</option>
-        <option value="300">5分钟</option>
-      </select>
+      <button class="btn-gear" id="btnSyncGear" title="同步设置">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+      <div class="sync-pop hidden" id="syncGearPop">
+        <label class="auto-toggle" title="开启后自动定时同步">
+          <input type="checkbox" id="autoChk">
+          <span class="switch"></span>
+          <span class="auto-label">自动同步</span>
+        </label>
+        <div class="sync-pop-row hidden" id="intervalRow">
+          <span class="auto-label">同步间隔</span>
+          <select id="intervalSel" class="interval-sel" title="自动同步间隔">
+            <option value="30">30秒</option>
+            <option value="60" selected>1分钟</option>
+            <option value="300">5分钟</option>
+          </select>
+        </div>
+        <div class="sync-pop-sep"></div>
+        <label class="auto-toggle" title="关闭后不同步公众号新消息（已同步的历史消息保留，服务通知不受影响）">
+          <input type="checkbox" id="ghChk" checked>
+          <span class="switch"></span>
+          <span class="auto-label">同步公众号</span>
+        </label>
+        <div class="sync-pop-sep"></div>
+        <div class="sync-pop-row sync-dir-row">
+          <span class="auto-label">导出目录</span>
+          <input type="text" id="expDirSetting" class="interval-sel dir-input"
+                 title="导出根目录（留空恢复默认），工作目录与 zip 都存放在此" placeholder="默认">
+          <button class="date-clear dir-pick" id="expDirPick" title="打开系统资源管理器选择目录">…</button>
+        </div>
+        <div class="sync-dir-hint" id="expDirHint" title=""></div>
+        <div class="sync-pop-sep"></div>
+        <label class="auto-toggle" title="导出成功后自动删除本次导出的中间工作文件（HTML骨架、图片、视频等），zip 成品保留；关闭时保留中间文件，重复导出同范围会快很多">
+          <input type="checkbox" id="autoCleanChk">
+          <span class="switch"></span>
+          <span class="auto-label">导出后清理</span>
+        </label>
+      </div>
     </div>
     <div class="sync-meta" id="syncMeta">尚未同步</div>
 
@@ -76,6 +104,7 @@
                 <button data-fmt="html">HTML</button>
                 <button data-fmt="txt">TXT</button>
                 <button data-fmt="json">JSON</button>
+                <button data-fmt="members">群成员</button>
               </div>
             </div>
             <div class="exp-row">
@@ -96,7 +125,13 @@
                 <button class="date-clear hidden" id="expDateClear" title="清除自定义时段">✕</button>
               </div>
             </div>
-            <div class="exp-tip" id="expTip">HTML 含图片/语音/视频，打包 zip 下载</div>
+            <div class="exp-row">
+              <label>位置</label>
+              <input type="text" id="expOut" class="exp-out-input"
+                     title="zip 输出文件夹（留空用默认）" placeholder="默认：导出目录/联系人(微信号)/output">
+              <button class="date-clear" id="expPickDir" title="打开文件夹选择对话框">…</button>
+            </div>
+            <div class="exp-tip" id="expTip">HTML 含图片/语音/视频，zip 输出到所选位置（不自动下载）</div>
             <button class="btn-primary btn-block" id="btnDoExport">开始导出</button>
           </div>
         </div>
@@ -126,9 +161,11 @@
 <div class="cal-overlay hidden" id="calOverlay">
   <div class="calendar-panel" id="calPanel">
     <div class="cal-header">
+      <button class="cal-nav" id="calPrevYear" title="上一年"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6l-8 6 8 6M7 6v12"/></svg></button>
       <button class="cal-nav" id="calPrev"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
       <div class="cal-title" id="calTitle">2026年10月</div>
       <button class="cal-nav" id="calNext"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+      <button class="cal-nav" id="calNextYear" title="下一年"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l8 6-8 6M17 6v12"/></svg></button>
     </div>
     <div class="cal-grid cal-week">
       <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
@@ -151,6 +188,9 @@
     <div class="sr-body" id="srBody"></div>
   </div>
 </div>
+
+<!-- 导出任务悬浮框 -->
+<div class="export-dock hidden" id="exportDock"></div>
 
 <!-- 图片放大层 -->
 <div class="lightbox hidden" id="lightbox"><img id="lightboxImg" alt=""></div>

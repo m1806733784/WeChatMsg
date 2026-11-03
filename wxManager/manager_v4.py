@@ -133,7 +133,7 @@ class DataBaseV4(DataBaseInterface):
         # todo 改成yield进行操作，多进程处理加快速度
         import time
         st = time.time()
-        logger.error(f'开始获取聊天记录：{st}')
+        logger.info(f'开始获取聊天记录：{st}')
         res = []
 
         # messages = self.message_db.get_messages_by_username(username_, time_range)*20
@@ -148,10 +148,11 @@ class DataBaseV4(DataBaseInterface):
 
         #
         # # # Step 1: Retrieve raw message batches
-        if username_.startswith('gh_'):
+        # 品牌/企业消息存在独立的 biz_message 库（gh_ 公众号、服务通知 notifymessage 等）。
+        # 仅按 gh_ 前缀判断会漏掉 notifymessage 这类内部会话，故先查普通库、无结果再回落品牌库
+        messages = self.message_db.get_messages_by_username(username_, time_range)
+        if not messages:
             messages = self.biz_message_db.get_messages_by_username(username_, time_range)
-        else:
-            messages = self.message_db.get_messages_by_username(username_, time_range)
 
         if len(messages) < 20000:
             for message in parser_messages(messages, username_, self.db_dir):
@@ -176,8 +177,8 @@ class DataBaseV4(DataBaseInterface):
                     res.extend(future.result())
 
         et = time.time()
-        logger.error(f'获取聊天记录完成：{et}')
-        logger.error(f'获取聊天记录耗时：{et - st:.2f}s/{len(res)}条消息 {username_}')
+        logger.info(f'获取聊天记录完成：{et}')
+        logger.info(f'获取聊天记录耗时：{et - st:.2f}s/{len(res)}条消息 {username_}')
         res.sort()
         return res
 
@@ -190,16 +191,63 @@ class DataBaseV4(DataBaseInterface):
         @return: messages, 最后一条消息的start_sort_seq
         """
         result = []
-        if username.startswith('gh_'):
+        # 同上：先查普通消息库，无结果再回落品牌/企业消息库，
+        # 否则 notifymessage 等存在品牌库的内部会话会查不到消息
+        messages = self.message_db.get_messages_by_num(username, start_sort_seq, msg_num)
+        if not any(messages):
             messages = self.biz_message_db.get_messages_by_num(username, start_sort_seq, msg_num)
-        else:
-            messages = self.message_db.get_messages_by_num(username, start_sort_seq, msg_num)
         for messages in messages:
             for message in parser_messages(messages, username, self.db_dir):
                 result.append(message)
         result.sort(reverse=True)
         res = result[:msg_num]
         return res, res[-1].sort_seq if res else 0
+
+    def get_messages_by_day(self, username, start_ct, end_ct, msg_num=50, before_seq=0):
+        """
+        获取 create_time ∈ [start_ct, end_ct)（秒级，与聊天日历口径一致）且
+        sort_seq < before_seq（向上翻页游标，0 表示不限）的最新 msg_num 条消息。
+        @return: (messages(倒序), 向上翻页游标, 向下翻页游标)
+                 向上游标 = 已取消息中最小的 sort_seq（0 表示无消息）
+                 向下游标 = 已取消息中最大的 sort_seq + 1（0 表示无消息）
+        """
+        result = []
+        # 同 get_messages_by_num：先查普通消息库，无结果再回落品牌/企业消息库
+        messages = self.message_db.get_messages_by_day(username, start_ct, end_ct, msg_num, before_seq)
+        if not any(messages):
+            messages = self.biz_message_db.get_messages_by_day(username, start_ct, end_ct, msg_num, before_seq)
+        for batch in messages:
+            for message in parser_messages(batch, username, self.db_dir):
+                result.append(message)
+        result.sort(reverse=True)
+        res = result[:msg_num]
+        backward = res[-1].sort_seq if res else 0
+        forward = res[0].sort_seq + 1 if res else 0
+        return res, backward, forward
+
+    def get_messages_after(self, username, after_sort_seq, msg_num=50):
+        """
+        获取 sort_seq >= after_sort_seq 的最早 msg_num 条消息（向下翻页，正序返回）。
+        @return: (messages, 向下翻页游标) 游标为 0 表示后面没有更多消息
+        """
+        result = []
+        # 同 get_messages_by_num：先查普通消息库，无结果再回落品牌/企业消息库
+        messages = self.message_db.get_messages_after(username, after_sort_seq, msg_num)
+        if not any(messages):
+            messages = self.biz_message_db.get_messages_after(username, after_sort_seq, msg_num)
+        for batch in messages:
+            for message in parser_messages(batch, username, self.db_dir):
+                result.append(message)
+        result.sort()
+        res = result[:msg_num]
+        return res, res[-1].sort_seq + 1 if len(res) == msg_num else 0
+
+    def get_message_time_range(self, username):
+        """该联系人的消息时间范围 (最早, 最晚)（UTC 秒）；先查普通库，无结果回落品牌库，均无返回 None"""
+        rng = self.message_db.get_message_time_range(username)
+        if rng is None:
+            rng = self.biz_message_db.get_message_time_range(username)
+        return rng
 
     def get_message_by_server_id(self, username, server_id):
         """
@@ -209,6 +257,9 @@ class DataBaseV4(DataBaseInterface):
         @return: messages, 最后一条消息的start_sort_seq
         """
         message = self.message_db.get_message_by_server_id(username, server_id)
+        if not message:
+            # 品牌/企业消息存在独立库，同样需要回落，否则按 server_id 定位不到
+            message = self.biz_message_db.get_message_by_server_id(username, server_id)
         if message:
             messages_iter = parser_messages([message], username, self.db_dir)
             return next(messages_iter)

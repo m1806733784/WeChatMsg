@@ -45,6 +45,20 @@ def parser_emoji(xml_content):
             pass
     try:
         emoji_dic = xml_dict.get('msg', {}).get('emoji', {})
+        if not emoji_dic:
+            # 微信 4.x：表情包以 appmsg(type=8) 形式存储，md5 在 appattach/emoticonmd5 里，
+            # url 需调用方通过 emotion 库按 md5 兜底获取
+            appmsg = xml_dict.get('msg', {}).get('appmsg', {}) or {}
+            if str(appmsg.get('type', '')) == '8':
+                appattach = appmsg.get('appattach', {}) or {}
+                result = {
+                    'md5': appattach.get('emoticonmd5', ''),
+                    'url': '',
+                    'width': 0,
+                    'height': 0,
+                    'desc': appmsg.get('title', '') or '',
+                }
+                return result
         if '@androidmd5' in emoji_dic:
             md5 = emoji_dic.get('@androidmd5', '')
         else:

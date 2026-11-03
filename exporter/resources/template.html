@@ -1385,6 +1385,17 @@
             max-width: 150px;
             max-height: 150px;
         }
+        .emoji-fallback {
+            margin-right: 18px;
+            margin-left: 18px;
+            padding: 10px 14px;
+            border-radius: 8px;
+            background: rgba(0, 0, 0, 0.06);
+            color: #888;
+            font-size: 13px;
+            max-width: 150px;
+            word-break: break-all;
+        }
 
         @media screen and (max-width: 768px) {
 
@@ -3847,7 +3858,11 @@
                 
                 if (message.type == 47) {
                     messageImgTag.className = 'emoji-image';
-                    messageImgTag.innerHTML = `<img src="${message.path}" onclick="showModal(this)" loading="lazy"/>`;
+                    if (message.path) {
+                        messageImgTag.innerHTML = `<img src="${message.path}" onclick="showModal(this)" loading="lazy"/>`;
+                    } else {
+                        messageImgTag.innerHTML = `<div class="emoji-fallback">[表情包]${message.desc || ''}</div>`;
+                    }
                     return messageImgTag;
                 } else {
                     messageImgTag.className = 'chat-image';

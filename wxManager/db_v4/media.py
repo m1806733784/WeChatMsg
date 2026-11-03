@@ -15,6 +15,8 @@ import sys
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
+import pysilk
+
 from wxManager.merge import increase_update_data, increase_data
 from wxManager.model import DataBaseBase
 from wxManager.log import logger
@@ -26,7 +28,9 @@ def get_ffmpeg_path():
 
     # 构建 FFmpeg 可执行文件的路径
     ffmpeg_path = os.path.join(resource_dir, 'app', 'resources', 'data', 'ffmpeg.exe')
-
+    if not os.path.exists(ffmpeg_path):
+        # 打包路径不存在时回落到 PATH 中的 ffmpeg
+        ffmpeg_path = shutil.which('ffmpeg') or ffmpeg_path
     return ffmpeg_path
 
 
@@ -76,23 +80,17 @@ class MediaDB(DataBaseBase):
             f.write(buf)
         # open(silk_path, "wb").write()
         try:
-            decode(silk_path, pcm_path, 44100)
+            # silk -> pcm（原代码调用了未导入的 decode()，必 NameError）
+            pcm_buf = pysilk.decode(buf, to_wav=False, sample_rate=44100)
+            with open(pcm_path, 'wb') as f:
+                f.write(pcm_buf)
             # 调用系统上的 ffmpeg 可执行文件
-            # 获取 FFmpeg 可执行文件的路径
             ffmpeg_path = get_ffmpeg_path()
-            # # 调用 FFmpeg
-            if os.path.exists(ffmpeg_path):
-                cmd = f'''"{ffmpeg_path}" -loglevel quiet -y -f s16le -i "{pcm_path}" -ar 44100 -ac 1 "{mp3_path}"'''
-                # system(cmd)
-                # 使用subprocess.run()执行命令
-                subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            else:
-                # 源码运行的时候下面的有效
-                # 这里不知道怎么捕捉异常
-                cmd = f'''"{os.path.join(os.getcwd(), 'app', 'resources', 'data', 'ffmpeg.exe')}" -loglevel quiet -y -f s16le -i "{pcm_path}" -ar 44100 -ac 1 "{mp3_path}"'''
-                # system(cmd)
-                # 使用subprocess.run()执行命令
-                subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if ffmpeg_path and os.path.exists(ffmpeg_path):
+                # 列表参数直传，不经 shell，路径含特殊字符也安全
+                cmd = [ffmpeg_path, '-loglevel', 'quiet', '-y', '-f', 's16le',
+                       '-i', pcm_path, '-ar', '44100', '-ac', '1', mp3_path]
+                subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
             if os.path.exists(silk_path):
                 os.remove(silk_path)
             if os.path.exists(pcm_path):
@@ -100,12 +98,8 @@ class MediaDB(DataBaseBase):
         except Exception as e:
             print(f"Error: {e}")
             logger.error(f'语音错误\n{traceback.format_exc()}')
-            cmd = f'''"{os.path.join(os.getcwd(), 'app', 'resources', 'data', 'ffmpeg.exe')}" -loglevel quiet -y -f s16le -i "{pcm_path}" -ar 44100 -ac 1 "{mp3_path}"'''
-            # system(cmd)
-            # 使用subprocess.run()执行命令
-            subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        finally:
-            return mp3_path
+        # 仅在转换成功时返回路径，失败返回 ''（原 finally:return 会吞异常并返回不存在的文件）
+        return mp3_path if os.path.exists(mp3_path) else ''
 
     def merge(self, db_path):
         # todo 判断数据库对应情况

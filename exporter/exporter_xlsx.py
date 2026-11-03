@@ -251,7 +251,7 @@ class ExcelExporter(ExporterBase):
         copy_files(video_tasks + file_tasks)
 
         decode_audios(audio_tasks)
-        if MessageType.Image in self.message_types:
+        if not self.message_types or MessageType.Image in self.message_types:
             for index, message in enumerate(messages):
                 if message.type == MessageType.Image:
                     if not self.is_selected(message):

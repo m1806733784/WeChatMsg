@@ -5,10 +5,13 @@ import math
 import os
 import shutil
 import time
+from concurrent import futures as futures_mod
+from concurrent.futures import ThreadPoolExecutor
 from wxManager.decrypt.decrypt_dat import batch_decode_image_multiprocessing
 from wxManager.log import logger
 from wxManager.model import MessageType, Me
-from exporter.exporter import ExporterBase, copy_files, decode_audios, get_new_filename
+from exporter.exporter import ExporterBase, copy_files, decode_audios, get_new_filename, download_emojis
+from exporter.video_codec import ensure_browser_playable, needs_transcode
 
 icon_files = {
     'DOCX': ['doc', 'docx'],
@@ -37,8 +40,10 @@ class HtmlExporter(ExporterBase):
             content = f.read()
             html_head, html_end = content.split('/*注意看这是分割线*/')
         f = open(filename, 'w', encoding='utf-8')
-        html_head = html_head.replace("<title>出错了</title>", f"<title>{self.contact.remark}</title>")
-        html_head = html_head.replace("<p id=\"title\">出错了</p>", f"<p id=\"title\">{self.contact.remark}</p>")
+        # remark 含 <、> 等字符时会破坏 HTML 结构，必须转义
+        _safe_remark = html.escape(self.contact.remark)
+        html_head = html_head.replace("<title>出错了</title>", f"<title>{_safe_remark}</title>")
+        html_head = html_head.replace("<p id=\"title\">出错了</p>", f"<p id=\"title\">{_safe_remark}</p>")
         # avatar_urls, avatar_paths = self.get_avatar_urls()
         avatar_urls = []
         avatar_paths = []
@@ -73,6 +78,8 @@ class HtmlExporter(ExporterBase):
         video_tasks = []
         file_tasks = []
         audio_tasks = []
+        emoji_tasks = []    # [(url, 输出目录, md5)]
+        emoji_refs = []     # [(html_json 下标, 消息对象)]，下载完成后回写本地路径
         image_dir = os.path.join(self.origin_path, 'image')
         video_dir = os.path.join(self.origin_path, 'video')
         audio_dir = os.path.join(self.origin_path, 'voice')
@@ -188,6 +195,11 @@ class HtmlExporter(ExporterBase):
                     )
                 )
                 message.path = f'./voice/{message.str_time[:7]}/{message.file_name + ".mp3"}'
+            elif type_ == MessageType.Emoji:
+                # 表情包：导出时下载到本地，离线也能看；md5 为空则用 server_id 命名
+                emoji_name = message.md5 or f'emoji_{message.server_id}'
+                emoji_tasks.append((message.url, os.path.join(self.origin_path, 'emoji'), emoji_name))
+                emoji_refs.append((len(html_json), message))
             elif type_ == MessageType.LinkMessage or type_ == MessageType.LinkMessage2 or type_ == MessageType.LinkMessage4 or type_ == MessageType.LinkMessage5 or type_ == MessageType.LinkMessage6:
                 LinkIndex.append(msg_index)
             elif type_ == MessageType.Music:
@@ -242,11 +254,57 @@ class HtmlExporter(ExporterBase):
         logger.info(f'开始复制{len(video_tasks + file_tasks)}')
         # 使用多线程，复制文件、视频到导出文件夹
         copy_files(video_tasks + file_tasks)
+        # 微信视频多为 H.265/HEVC，浏览器无法播放：转码为 H.264（就地替换导出副本）。
+        # 并行执行（IO+ffmpeg 子进程为主）；单个失败只跳过该视频，不中断整体导出。
+        if video_tasks:
+            logger.info(f'检查视频编码（共 {len(video_tasks)} 个，HEVC 将转码为 H.264）')
+
+            def _transcode_one(v_src, v_dir, v_name):
+                if v_name:
+                    v_ext = os.path.basename(v_src).split('.')[-1]
+                    v_dst = os.path.join(v_dir, f'{v_name}.{v_ext}')
+                else:
+                    v_dst = os.path.join(v_dir, os.path.basename(v_src))
+                if not os.path.isfile(v_dst):
+                    return
+                try:
+                    if needs_transcode(v_dst):  # 只记录真正要 ffmpeg 转码的文件（历史死点在此）
+                        logger.info(f'需转码 H.265→H.264: {v_dst}')
+                    ensure_browser_playable(v_dst)
+                except BaseException as e:
+                    # SystemExit（外部删除守卫）不继承 Exception，必须显式兜住：
+                    # 单个视频失败只跳过，绝不拖垮整个导出线程
+                    logger.warning(f'视频转码失败（已跳过，不影响导出）[{type(e).__name__}]: {v_dst}')
+
+            trans_done = 0
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                futs = [pool.submit(_transcode_one, *t) for t in video_tasks]
+                for fut in futures_mod.as_completed(futs):
+                    trans_done += 1
+                    fut.result()
+                    # 心跳逐条刷新：最坏情况 = 单个视频的转码时长（ffmpeg 有 10 分钟超时，
+                    # 小于 WebUI 僵尸检测的 15 分钟阈值，不会再误报）
+                    self.update_progress_callback(0.99)
+                    if trans_done % 100 == 0:
+                        logger.info(f'视频转码进度 {trans_done}/{len(video_tasks)}')
+            logger.info(f'视频转码完成 {trans_done}/{len(video_tasks)}')
         print('开始导出语音')
         logger.info('开始导出语音')
         decode_audios(audio_tasks)
 
         AllIndex = list(range(len(html_json)))
+
+        # 表情包下载完成后，把能下到本地的路径回写进 html_json
+        if emoji_tasks:
+            logger.info(f'开始下载表情包 {len(emoji_tasks)} 个')
+            download_emojis(emoji_tasks)
+            emoji_out_dir = os.path.join(self.origin_path, 'emoji')
+            for idx, message in emoji_refs:
+                name = message.md5 or f'emoji_{message.server_id}'
+                for ext in ('gif', 'png'):
+                    if os.path.isfile(os.path.join(emoji_out_dir, f'{name}.{ext}')):
+                        html_json[idx]['path'] = f'./emoji/{name}.{ext}'
+                        break
 
         replace_map = {
             "{{timelineData}}": timelineData,
@@ -268,7 +326,8 @@ class HtmlExporter(ExporterBase):
             for key, value in dic.items():
                 if isinstance(value, str):
                     if value.startswith('http'):
-                        dic[key] = value
+                        # URL 不做 HTML 转义，但仍要阻断 </script> 截断
+                        dic[key] = value.replace('</', '<\\/')
                     else:
                         dic[key] = html.escape(value)
                 elif isinstance(value, dict):
@@ -282,9 +341,10 @@ class HtmlExporter(ExporterBase):
         for item in copy.deepcopy(html_json):
             html_data.append(dict_to_js(item))
 
-        f.write(json.dumps(html_data, ensure_ascii=False, indent=4))
+        # </ 转义为 <\/：消息内容含 </script> 时不会截断 <script> 块（JSON 字符串内合法）
+        f.write(json.dumps(html_data, ensure_ascii=False, indent=4).replace('</', '<\\/'))
         for key, value in replace_map.items():
-            html_end = html_end.replace(key, json.dumps(value))
+            html_end = html_end.replace(key, json.dumps(value).replace('</', '<\\/'))
 
         f.write(html_end)
         f.close()

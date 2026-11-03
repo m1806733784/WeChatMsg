@@ -441,7 +441,7 @@ def parser_record_item(recorditem, output_dir, wxid, msg_time, level=0):
                     description=web_item.get('desc', ''),
                     cover_path='',
                     cover_url='',
-                    app_name=web_item.get('appmsgshareitem', {}).get('srcdisplayname'),
+                    app_name=(web_item.get('appmsgshareitem') or {}).get('srcdisplayname'),
                     app_icon='',
                     app_id=''
                 )
@@ -637,6 +637,20 @@ def parser_position(xml_content):
         return result
 
 
+def _is_valid_charref(ref: str) -> bool:
+    """判断 XML 字符引用是否合法（XML 1.0 允许的字符）"""
+    try:
+        if ref.startswith(('x', 'X')):
+            code = int(ref[1:], 16)
+        else:
+            code = int(ref)
+    except ValueError:
+        return False
+    # XML 1.0 合法字符：\t \n \r、0x20-0xD7FF、0xE000-0xFFFD、0x10000-0x10FFFF
+    return code in (0x9, 0xA, 0xD) or 0x20 <= code <= 0xD7FF or 0xE000 <= code <= 0xFFFD \
+        or 0x10000 <= code <= 0x10FFFF
+
+
 def parser_reply(xml_content):
     """
     @param data:
@@ -656,6 +670,11 @@ def parser_reply(xml_content):
             "refer_text": '引用错误',
         }
     xml_content = xml_content.replace("&#01;", "").replace('&#20;', '')
+    # 微信 4.x 的 XML 里常出现 XML 1.0 不允许的字符引用（如 &#04;），xmltodict 会直接抛异常，
+    # 这里统一删除非法引用（保留合法的 &#9; &#10; &#13; 及常规可打印字符引用）
+    xml_content = re.sub(r'&#(x[0-9a-fA-F]+|[0-9]+);',
+                         lambda m: m.group(0) if _is_valid_charref(m.group(1)) else '',
+                         xml_content)
     try:
         data = xmltodict.parse(xml_content).get('msg', {}).get('appmsg', {})
         refermsg_type = int(data.get('refermsg', {}).get('type', '1'))

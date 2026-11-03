@@ -59,7 +59,7 @@ where username = ?
                 WHERE username = ?
             '''
             cursor = self.DB.cursor()
-            cursor.execute(update_sql, [int(time.time()), img_binary, username, md5_hash.hexdigest()])
+            cursor.execute(update_sql, [int(time.time()), img_binary, md5_hash.hexdigest(), username])
             # 检查是否有行被更新
             if cursor.rowcount == 0:
                 # 如果没有更新，则插入新记录
@@ -67,7 +67,7 @@ where username = ?
                         INSERT INTO head_image (username,md5, image_buffer,update_time)
                         VALUES (?, ?,?,?)
                     '''
-                cursor.execute(insert_sql, [username, md5_hash.hexdigest(), int(time.time()), img_binary])
+                cursor.execute(insert_sql, [username, md5_hash.hexdigest(), img_binary, int(time.time())])
             cursor.close()
             self.commit()  # 提交更改
         except:

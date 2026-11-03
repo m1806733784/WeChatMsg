@@ -24,3 +24,6 @@ server
 *.log
 wordcloud.html
 config_local.json
+# 工作区内部数据与一次性校验脚本
+.workbuddy/
+verify_*.py

@@ -46,7 +46,11 @@ class DBPool:
                 self._cond.wait()
             self._exclusive = True
             while self._idle:
-                self._idle.pop().close()
+                # close 失败不能让 _exclusive 卡死（否则全站请求永久等待）
+                try:
+                    self._idle.pop().close()
+                except Exception:
+                    pass
         try:
             yield
         finally:

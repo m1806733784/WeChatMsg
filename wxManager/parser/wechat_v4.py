@@ -747,11 +747,17 @@ class PositionMessageFactory(MessageFactory, Singleton):
             scale=0
         )
         info = parser_position(message_content)
-        msg.x = eval(info.get('x', ''))
-        msg.y = eval(info.get('y', ''))
+        # 消息内容不可信：禁止 eval，只接受安全数值；解析失败回退 0，不让单条消息拖崩整批
+        def _safe_float(v):
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return 0
+        msg.x = _safe_float(info.get('x'))
+        msg.y = _safe_float(info.get('y'))
         msg.poiname = info.get('poiname', '')
         msg.label = info.get('label', '')
-        msg.scale = eval(info.get('scale', ''))
+        msg.scale = _safe_float(info.get('scale'))
         self.add_message(msg)
         return msg
 
@@ -988,6 +994,7 @@ FACTORY_REGISTRY = {
     MessageType.Audio: AudioMessageFactory(),
     MessageType.Video: VideoMessageFactory(),
     MessageType.Emoji: EmojiMessageFactory(),
+    34359738417: EmojiMessageFactory(),  # 微信4.x：表情包以 appmsg(type=8) 复合类型存储 (8<<32)|49
     MessageType.File: FileMessageFactory(),
     MessageType.Position: PositionMessageFactory(),
     MessageType.System: SystemMessageFactory(),

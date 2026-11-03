@@ -51,15 +51,26 @@ class TestTimeRange(unittest.TestCase):
         self.assertEqual(tr, (date(2026, 1, 1), date(2026, 3, 2)))
 
 
-class TestRangeTag(unittest.TestCase):
-    def test_tags(self):
-        self.assertEqual(app._range_tag({'start': '2026-01-01', 'end': '2026-01-31'}),
-                         '2026-01-01_2026-01-31')
-        self.assertEqual(app._range_tag({'start': '2026-02-10', 'end': '2026-01-01'}),
-                         '2026-01-01_2026-02-10')  # 乱序自动交换
-        self.assertEqual(app._range_tag({'days': 30}), '30天')
-        self.assertEqual(app._range_tag({'days': 0}), '全部')
-        self.assertEqual(app._range_tag({}), '30天')
+class TestRangeDates(unittest.TestCase):
+    """导出范围实体日期（_range_dates，重构后替代旧 _range_tag）"""
+
+    def test_custom_range(self):
+        self.assertEqual(app._range_dates({'start': '2026-01-01', 'end': '2026-01-31'}, 'u'),
+                         (date(2026, 1, 1), date(2026, 1, 31)))
+
+    def test_custom_range_swapped(self):
+        self.assertEqual(app._range_dates({'start': '2026-02-10', 'end': '2026-01-01'}, 'u'),
+                         (date(2026, 1, 1), date(2026, 2, 10)))  # 乱序自动交换
+
+    def test_days_fallback(self):
+        expected_end = date.today()
+        self.assertEqual(app._range_dates({'days': 30}, 'u'),
+                         (expected_end - timedelta(days=30), expected_end))
+
+    def test_invalid_dates_fall_back_to_days(self):
+        expected_end = date.today()
+        self.assertEqual(app._range_dates({'start': 'not-a-date', 'end': '2026-01-01', 'days': 7}, 'u'),
+                         (expected_end - timedelta(days=7), expected_end))
 
 
 if __name__ == '__main__':

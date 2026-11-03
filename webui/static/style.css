@@ -62,6 +62,8 @@ button { font-family: inherit; }
 .conn-pill.ok { color: var(--brand-dark); border-color: #b8e6cd; background: var(--brand-light); }
 .conn-pill.ok .conn-dot { background: var(--brand); box-shadow: 0 0 0 3px rgba(7,193,96,.15); }
 .conn-pill.bad .conn-dot { background: var(--danger); }
+.conn-pill.bad { cursor: pointer; }
+.conn-pill.bad:hover { border-color: var(--danger); background: #fdf0ef; }
 
 /* 同步控制条 */
 .sync-strip {
@@ -97,6 +99,37 @@ button { font-family: inherit; }
   border: 1px solid var(--line); border-radius: 6px; background: #fff;
   font-size: 12px; color: var(--text-2); padding: 3px 4px; cursor: pointer; outline: none;
 }
+/* 导出目录设置行 */
+.sync-dir-row .dir-input { flex: 1; min-width: 0; cursor: text; padding: 3px 6px; }
+.sync-dir-row .dir-pick { width: 22px; height: 22px; font-size: 13px; flex-shrink: 0; }
+.sync-dir-hint {
+  font-size: 11px; color: var(--text-3); margin: 4px 0 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* 同步设置齿轮与弹出面板 */
+.btn-gear {
+  display: flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; flex-shrink: 0;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: #fff; color: var(--text-2); cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.btn-gear:hover { background: var(--bg-2, #f2f3f5); color: var(--text-1, #333); }
+.btn-gear.active { color: var(--brand); border-color: var(--brand); background: #eef9f2; }
+.sync-strip { position: relative; }
+.sync-pop {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30;
+  width: 200px; padding: 12px 14px;
+  background: #fff; border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0,0,0,.14);
+  display: flex; flex-direction: column; gap: 12px;
+  animation: popIn .14s ease-out;
+}
+@keyframes popIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.sync-pop-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sync-pop-row .interval-sel { flex-shrink: 0; }
+.sync-pop-sep { height: 1px; background: var(--line); margin: 0 -14px; }
 
 .sync-meta {
   padding: 0 14px 10px; font-size: 11px; color: var(--text-3);
@@ -373,9 +406,10 @@ button { font-family: inherit; }
   padding: 18px; width: 336px; animation: pop .18s ease-out;
 }
 .cal-header {
-  display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 4px; margin-bottom: 12px;
 }
-.cal-title { font-size: 15px; font-weight: 600; }
+.cal-title { font-size: 15px; font-weight: 600; flex: 1; text-align: center; }
 .cal-nav {
   border: none; background: #f2f2f2; color: var(--text-2); width: 28px; height: 28px;
   border-radius: 7px; cursor: pointer; display: flex; align-items: center;
@@ -444,6 +478,21 @@ button { font-family: inherit; }
 .sr-session .s-range { color: var(--text-3); font-size: 12px; }
 .sr-empty { text-align: center; color: var(--text-3); font-size: 13px; padding: 24px 0; }
 .sr-error { color: var(--danger); font-size: 13px; padding: 8px 0; }
+/* 会话类型标签：好友 / 群聊 / 公众号 / 系统通知 */
+.k-tag {
+  display: inline-block; font-size: 10px; line-height: 1.5; padding: 0 5px;
+  border-radius: 3px; margin-right: 6px; font-weight: 400; vertical-align: 1px;
+}
+.k-contact { background: #eef1f4; color: #5b6169; }
+.k-chatroom { background: #eaf7ee; color: #0a8f3c; }
+.k-gh { background: #eaf1fd; color: #2563c9; }
+.k-system { background: #fff3e3; color: #b26a00; }
+.sr-chip-chatroom { background: #eaf7ee; }
+.sr-chip-chatroom b { color: #0a8f3c; }
+.sr-chip-gh { background: #eaf1fd; }
+.sr-chip-gh b { color: #2563c9; }
+.sr-chip-system { background: #fff3e3; }
+.sr-chip-system b { color: #b26a00; }
 
 /* lightbox */
 .lightbox {
@@ -462,3 +511,46 @@ button { font-family: inherit; }
   box-shadow: 0 6px 20px rgba(0, 0, 0, .25);
 }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* ═══════════ 导出任务悬浮框 ═══════════ */
+.export-dock {
+  position: fixed; right: 16px; bottom: 16px; z-index: 150;
+  width: 280px; max-height: 50vh; overflow-y: auto;
+  background: #fff; border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .14); padding: 10px 12px;
+  font-size: 12px; animation: dockIn .2s ease-out;
+}
+@keyframes dockIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.ed-header { font-weight: 600; color: var(--text-1); margin-bottom: 8px; font-size: 12px; }
+.ed-item { padding: 6px 0; }
+.ed-item + .ed-item { border-top: 1px dashed var(--line); }
+.ed-top { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.ed-name { flex: 1; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-pct { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ed-item.done .ed-pct { color: var(--brand-dark); }
+.ed-item.error .ed-pct { color: var(--danger); }
+.ed-bar { height: 6px; border-radius: 3px; background: #eef0f2; overflow: hidden; }
+.ed-fill {
+  height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--brand), var(--brand-dark));
+  transition: width .6s ease; position: relative;
+}
+.ed-item.running .ed-fill::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,.45), transparent);
+  animation: edShimmer 1.2s infinite;
+}
+@keyframes edShimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+.ed-err { color: var(--danger); font-size: 11px; margin-top: 3px; word-break: break-all; }
+.ed-path { color: var(--text-3); }
+.ed-note { color: var(--text-3); font-size: 11px; margin-top: 3px; }
+/* 导出面板：输出位置输入框 */
+.exp-out-input {
+  flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 6px;
+  background: #fff; font-size: 12px; color: var(--text-1); padding: 6px 8px; outline: none;
+}
+.exp-out-input:focus { border-color: var(--brand); }
+.ed-x {
+  border: none; background: none; color: var(--text-3); cursor: pointer;
+  font-size: 14px; line-height: 1; padding: 0 2px;
+}
+.ed-x:hover { color: var(--danger); }

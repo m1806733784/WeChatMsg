@@ -496,6 +496,37 @@ def copy_file(source_file, destination_file):
             # logger.info(f'复制:{destination_file}')
 
 
+def download_emojis(emoji_tasks: List[Tuple[str, str, str]]) -> None:
+    """
+    多线程下载表情包到本地（HTML 离线可看）
+    :param emoji_tasks: List[(url, 输出目录, 文件名md5)]
+    :return: None；下载成功生成 <md5>.gif 或 <md5>.png
+    """
+    import requests
+    if len(emoji_tasks) < 1:
+        return
+    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
+
+    def _download(url, output_dir, name):
+        try:
+            os.makedirs(output_dir, exist_ok=True)
+            rsp = requests.get(url, headers=headers, timeout=8)
+            if rsp.status_code != 200 or not rsp.content:
+                return False
+            ext = 'gif' if rsp.content[:3] == b'GIF' else 'png'
+            with open(os.path.join(output_dir, f'{name}.{ext}'), 'wb') as f:
+                f.write(rsp.content)
+            return True
+        except Exception:
+            return False
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        futures = [executor.submit(_download, url, out_dir, name)
+                   for url, out_dir, name in emoji_tasks if url]
+        for future in as_completed(futures):
+            future.result()
+
+
 def copy_files(file_tasks: List[Tuple[str, str, str]]):
     """
 
@@ -522,9 +553,9 @@ def copy_files(file_tasks: List[Tuple[str, str, str]]):
                 os.makedirs(os.path.dirname(destination_file), exist_ok=True)
             futures.append(executor.submit(copy_file, source_file, destination_file))
 
-            # 等待所有任务完成
-            for future in futures:
-                future.result()
+        # 等待所有任务完成（循环外统一收，任一失败在此抛出）
+        for future in futures:
+            future.result()
 
 
 def get_ffmpeg_path():
@@ -536,6 +567,13 @@ def get_ffmpeg_path():
     if not os.path.exists(ffmpeg_path):
         ffmpeg_path = os.path.join(resource_dir, 'resources', 'ffmpeg.exe')
     return ffmpeg_path
+
+
+def _run_ffmpeg_pcm_to_mp3(ffmpeg_path, pcm_path, mp3_path):
+    """pcm -> mp3。列表参数直传，不经 shell，路径含引号等特殊字符也安全"""
+    cmd = [ffmpeg_path, '-loglevel', 'quiet', '-y', '-f', 's16le',
+           '-i', pcm_path, '-ar', '44100', '-ac', '1', mp3_path]
+    subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
 
 
 def decode_audio_to_mp3(media_buffer, output_dir, filename):
@@ -551,42 +589,27 @@ def decode_audio_to_mp3(media_buffer, output_dir, filename):
         return ''
     with open(silk_path, "wb") as f:
         f.write(buf)
-    # open(silk_path, "wb").write()
     try:
         pcm_buf = pysilk.decode(buf, to_wav=False, sample_rate=44100)
         with open(pcm_path, 'wb') as f:
             f.write(pcm_buf)
-        # pysilk.decode_file(open("brainpower.pcm", "rb"), to_wav=False)
-        # 调用系统上的 ffmpeg 可执行文件
-        # 获取 FFmpeg 可执行文件的路径
         ffmpeg_path = get_ffmpeg_path()
-        # print(ffmpeg_path)
-        # # 调用 FFmpeg
-        if os.path.exists(ffmpeg_path):
-            cmd = f'''"{ffmpeg_path}" -loglevel quiet -y -f s16le -i "{pcm_path}" -ar 44100 -ac 1 "{mp3_path}"'''
-            # system(cmd)
-            # 使用subprocess.run()执行命令
-            subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        else:
-            # 源码运行的时候下面的有效
-            # 这里不知道怎么捕捉异常
-            cmd = f'''"{os.path.join(os.getcwd(), 'app', 'resources', 'data', 'ffmpeg.exe')}" -loglevel quiet -y -f s16le -i "{pcm_path}" -ar 44100 -ac 1 "{mp3_path}"'''
-            # system(cmd)
-            # 使用subprocess.run()执行命令
-            subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        # if os.path.exists(silk_path):
-        #     os.remove(silk_path)
-        # if os.path.exists(pcm_path):
-        #     os.remove(pcm_path)
+        if not os.path.exists(ffmpeg_path):
+            # 源码运行时的兜底路径
+            ffmpeg_path = os.path.join(os.getcwd(), 'app', 'resources', 'data', 'ffmpeg.exe')
+        _run_ffmpeg_pcm_to_mp3(ffmpeg_path, pcm_path, mp3_path)
     except Exception as e:
         print(f"Error: {e}")
         logger.error(f'语音错误\n{traceback.format_exc()}')
-        cmd = f'''"{os.path.join(os.getcwd(), 'app', 'resources', 'data', 'ffmpeg.exe')}" -loglevel quiet -y -f s16le -i "{pcm_path}" -ar 44100 -ac 1 "{mp3_path}"'''
-        # system(cmd)
-        # 使用subprocess.run()执行命令
-        subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     finally:
-        return mp3_path
+        # 中间文件无论成败都清理，避免长期导出磁盘膨胀
+        for p in (silk_path, pcm_path):
+            try:
+                if os.path.exists(p):
+                    os.remove(p)
+            except BaseException:
+                pass
+    return mp3_path
 
 
 def decode_audios(file_tasks: List[Tuple[str, str, str]]):

@@ -45,9 +45,7 @@
 </div>
 </blockquote>
 
-## 3.0 全面来袭
-
-### 全面适配微信4.0 [点击查看详细设计文档](https://blog.lc044.love/post/13)
+## 全面适配微信4.1 [点击查看详细设计文档](https://blog.lc044.love/post/13)
 
 ![数据库架构设计图](./doc/images/数据库架构设计图.png)
 
@@ -57,7 +55,7 @@
   * 支持微信4.1：密钥在内存中以 XOR 混淆存放，自动从 `Weixin.dll` 静态提取 XOR key 并还原校验
   * 仅支持微信 4.x；微信 3.x 的支持代码已封存至 `legacy/v3` 分支
 
-### 全新的Ui
+## 全新的UI
   * 更简洁
   * 更流畅
   * 更友好
@@ -65,28 +63,26 @@
 
 
 ## 🍉功能
-- [![](https://img.shields.io/badge/MemoTrace-官网-blue)](https://memotrace.cn/) 
-[![](https://img.shields.io/badge/GitHub-black.svg)](https://github.com/LC044/WeChatMsg)
-[![](https://img.shields.io/badge/Gitee-red.svg)](https://gitee.com/lc044/WeChatMsg)
-[![](https://img.shields.io/badge/Download-yellow.svg)](https://memotrace.cn/)
-- 🔒️🔑🔓️Windows本地微信数据库（支持微信4.0/4.1）
-- 还原微信聊天界面
-    - 🗨文本✅
-    - 🏝图片✅
-    - 拍一拍等系统消息✅ 
+
+- 🔒️🔑🔓️Windows本地微信数据库解密（支持微信4.0/4.1，密钥自动提取）
+- 仿微信 WebUI 可视化（`webui/app.py`）
+  - 还原微信聊天界面：文本、图片、视频、语音（点击播放）、文件（可下载）、表情包、引用消息、拍一拍等系统消息、音视频通话、分享链接
+  - 日历视图：按天查看聊天记录分布，点击跳转
+  - 增量同步：手动/自动把微信新消息解密入库
 - 导出数据
-  - 批量导出数据✅ 
-  - 导出联系人✅ 
-  - sqlite数据库✅ 
-  - HTML✅ 
-    - 文本、图片、视频、表情包、语音、文件、分享链接、系统消息、引用消息、合并转发的聊天记录、转账、音视频通话、位置分享、名片、小程序、视频号
+  - 导出联系人（CSV）✅
+  - 解密后的 sqlite 数据库✅
+  - HTML✅（媒体打包 zip，支持自定义起止日期）
+    - 文本、图片、视频、语音、文件、系统消息、分享链接、合并转发、转账、小程序、视频号
+    - 表情包（导出时自动下载到本地，离线可看）、引用消息（可跳转定位原文）、音视频通话、位置分享、名片
     - 支持时间轴跳转
-    - 引用消息可定位到原文
     - 分享链接、小程序支持超链接跳转
-    - 合并转发的聊天记录支持展开
-  - CSV文档✅ 
-  - TXT文档✅ 
-  - Word文档✅
+  - CSV / TXT / JSON ✅（WebUI 一键导出）
+  - 群成员导出（CSV）✅（WebUI 一键导出）
+  - Word / Excel / Markdown ✅（命令行调用导出器）
+- ⚠️ 待完善
+  - WebUI 暂不支持渲染：转账、合并转发、小程序、音乐/视频号卡片
+  - 朋友圈导出、PDF 导出：仅保留接口定义，未适配微信 4.x
 
 ## 源码运行
 
