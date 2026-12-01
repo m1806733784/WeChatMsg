@@ -23,6 +23,14 @@ class EmotionDB(DataBaseBase):
         else:
             return ''
 
+    def get_emoji_info(self, md5) -> dict:
+        """返回表情元信息 {aes_key, thumb_url, cdn_url}，查不到返回空 dict。
+        aes_key 非空表示 CDN 资源为 AES 加密，需解密后才能展示。"""
+        info = self._get_emoji_info(md5)
+        if not info:
+            return {}
+        return {'aes_key': info[0] or '', 'thumb_url': info[1] or '', 'cdn_url': info[2] or ''}
+
     def _get_emoji_info(self, md5):
         sql = '''
         select aes_key,thumb_url,cdn_url

@@ -11,6 +11,7 @@ from wxManager.decrypt.decrypt_dat import batch_decode_image_multiprocessing
 from wxManager.log import logger
 from wxManager.model import MessageType, Me
 from exporter.exporter import ExporterBase, copy_files, decode_audios, get_new_filename, download_emojis
+from exporter.emoji_fetch import find_cached
 from exporter.video_codec import ensure_browser_playable, needs_transcode
 
 icon_files = {
@@ -196,10 +197,37 @@ class HtmlExporter(ExporterBase):
                 )
                 message.path = f'./voice/{message.str_time[:7]}/{message.file_name + ".mp3"}'
             elif type_ == MessageType.Emoji:
-                # 表情包：导出时下载到本地，离线也能看；md5 为空则用 server_id 命名
+                # 表情包：导出时下载到本地，离线也能看；md5 为空则用 server_id 命名。
+                # 来源优先级：emotion 库 cdn_url > XML url（均需 unescape）；
+                # WebUI 已缓存（media_cache/emoji/e_<md5>.*）的直接复用，不重复下载
                 emoji_name = message.md5 or f'emoji_{message.server_id}'
-                emoji_tasks.append((message.url, os.path.join(self.origin_path, 'emoji'), emoji_name))
-                emoji_refs.append((len(html_json), message))
+                xml_url = message.url or ''
+                aes_key = cdn_url = ''
+                if message.md5:
+                    try:
+                        info = self.database.emotion_db.get_emoji_info(message.md5) or {}
+                        aes_key = info.get('aes_key') or ''
+                        cdn_url = info.get('cdn_url') or ''
+                    except Exception:
+                        pass
+                reuse = ''
+                if message.md5 and getattr(self, 'emoji_cache_dir', ''):
+                    reuse = find_cached(self.emoji_cache_dir, f'e_{message.md5}')
+                if reuse:
+                    try:
+                        os.makedirs(os.path.join(self.origin_path, 'emoji'), exist_ok=True)
+                        shutil.copyfile(reuse, os.path.join(
+                            self.origin_path, 'emoji',
+                            f'{emoji_name}.{os.path.splitext(reuse)[1].lstrip(".")}'))
+                    except OSError:
+                        emoji_tasks.append((cdn_url or xml_url,
+                                            os.path.join(self.origin_path, 'emoji'),
+                                            emoji_name, aes_key))
+                else:
+                    emoji_tasks.append((cdn_url or xml_url,
+                                        os.path.join(self.origin_path, 'emoji'),
+                                        emoji_name, aes_key))
+                emoji_refs.append((len(html_json), emoji_name))
             elif type_ == MessageType.LinkMessage or type_ == MessageType.LinkMessage2 or type_ == MessageType.LinkMessage4 or type_ == MessageType.LinkMessage5 or type_ == MessageType.LinkMessage6:
                 LinkIndex.append(msg_index)
             elif type_ == MessageType.Music:
@@ -298,13 +326,12 @@ class HtmlExporter(ExporterBase):
         if emoji_tasks:
             logger.info(f'开始下载表情包 {len(emoji_tasks)} 个')
             download_emojis(emoji_tasks)
-            emoji_out_dir = os.path.join(self.origin_path, 'emoji')
-            for idx, message in emoji_refs:
-                name = message.md5 or f'emoji_{message.server_id}'
-                for ext in ('gif', 'png'):
-                    if os.path.isfile(os.path.join(emoji_out_dir, f'{name}.{ext}')):
-                        html_json[idx]['path'] = f'./emoji/{name}.{ext}'
-                        break
+        emoji_out_dir = os.path.join(self.origin_path, 'emoji')
+        for idx, name in emoji_refs:
+            for ext in ('gif', 'png', 'jpg', 'webp'):
+                if os.path.isfile(os.path.join(emoji_out_dir, f'{name}.{ext}')):
+                    html_json[idx]['path'] = f'./emoji/{name}.{ext}'
+                    break
 
         replace_map = {
             "{{timelineData}}": timelineData,

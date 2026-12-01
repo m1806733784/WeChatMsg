@@ -379,30 +379,38 @@ def _sync_under_lock(src_root: str, dst_root: str, out_root: str, wxid: str,
             enc = os.path.join(tmp, f'w{i}.enc')
             wal = os.path.join(tmp, f'w{i}.wal')
             dec = os.path.join(tmp, f'w{i}.dec')
-            if not stable_copy(src, enc):
-                result['skipped'] += 1
-                result['skipped_files'].append((rel, 'copy_enc_failed'))
-                continue
-            has_wal = os.path.isfile(src + '-wal') and stable_copy(src + '-wal', wal)
-            if not decrypt_main_db(key, enc, dec):
-                result['skipped'] += 1
-                result['skipped_files'].append((rel, 'decrypt_failed'))
-                continue
-            if has_wal:
-                merge_wal(key, dec, enc, wal)
-            try:
-                conn = sqlite3.connect(dec)
-                try:
-                    ok = conn.execute('PRAGMA quick_check').fetchone()[0]
-                finally:
-                    conn.close()
-                if ok != 'ok':
-                    result['skipped'] += 1
-                    result['skipped_files'].append((rel, 'wal_check_failed'))
+            # 复制 -> 解密 -> 合并 WAL -> 完整性校验：源库正被微信写入时可能
+            # 复制出撕裂文件（HMAC/quick_check 失败），属瞬时错误，重试即可
+            reason = None
+            for attempt in range(3):
+                if attempt:
+                    time.sleep(1.0)
+                has_wal = False
+                if not stable_copy(src, enc):
+                    reason = 'copy_enc_failed'
                     continue
-            except sqlite3.DatabaseError:
+                has_wal = os.path.isfile(src + '-wal') and stable_copy(src + '-wal', wal)
+                if not decrypt_main_db(key, enc, dec):
+                    reason = 'decrypt_failed'
+                    continue
+                if has_wal:
+                    merge_wal(key, dec, enc, wal)
+                try:
+                    conn = sqlite3.connect(dec)
+                    try:
+                        ok = conn.execute('PRAGMA quick_check').fetchone()[0]
+                    finally:
+                        conn.close()
+                    if ok == 'ok':
+                        reason = None
+                        break
+                    reason = 'wal_check_failed'
+                except sqlite3.DatabaseError:
+                    reason = 'db_error'
+            if reason:
                 result['skipped'] += 1
-                result['skipped_files'].append((rel, 'db_error'))
+                result['skipped_files'].append((rel, reason))
+                logger.warning('同步跳过 %s: %s（已重试 3 次，源库可能正被微信写入，下次同步自动补上）', rel, reason)
                 continue
             # 公众号过滤：关闭同步公众号时，biz_message 库解密后剔除 gh_ 会话表，
             # 并从旧库搬回历史数据（服务通知等系统会话不受影响）
@@ -429,7 +437,13 @@ def _sync_under_lock(src_root: str, dst_root: str, out_root: str, wxid: str,
             try:
                 os.replace(dec, dst)
             except OSError:
-                shutil.move(dec, dst)  # 跨盘兜底（非原子，连接已关闭，安全）
+                try:
+                    shutil.move(dec, dst)  # 跨盘兜底（非原子，连接已关闭，安全）
+                except OSError:
+                    result['skipped'] += 1
+                    result['skipped_files'].append((rel, 'replace_failed'))
+                    logger.warning('同步跳过 %s: 替换解密库失败（文件可能被占用）', rel)
+                    continue
             known[rel] = _db_sig(src_root, rel)
             result['changed'].append(rel)
     finally:

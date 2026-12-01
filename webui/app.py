@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 import zipfile
 from datetime import date, datetime, timedelta
 
@@ -467,6 +468,14 @@ def api_calendar():
 # ---------------------------------------------------------------- 序列化
 def serialize_message(msg, username):
     t = msg.type
+    # 群聊按每条消息的发送者取头像；单聊自己发的消息取本人头像，
+    # 否则统一取 talker_id（对方）
+    if msg.is_chatroom():
+        avatar_id = msg.sender_id
+    elif msg.is_sender and ME_WXID:
+        avatar_id = ME_WXID
+    else:
+        avatar_id = msg.talker_id
     m = {
         'id': str(msg.server_id),
         'sort_seq': msg.sort_seq,
@@ -477,7 +486,7 @@ def serialize_message(msg, username):
         'timestamp': msg.timestamp,
         'sender': msg.display_name or msg.sender_id,
         'sender_id': msg.sender_id,
-        'avatar': f'/api/avatar/{msg.sender_id if msg.is_chatroom() else msg.talker_id}',
+        'avatar': f'/api/avatar/{avatar_id}',
     }
     u = f'u={username}'
 
@@ -513,7 +522,9 @@ def serialize_message(msg, username):
             m['file_size'] = f'{msg.file_size} B'
         m['download'] = f'/api/media/file/{msg.server_id}?{u}'
     elif t == MessageType.Emoji:
-        m['img'] = getattr(msg, 'url', '') or f'/api/media/image/{msg.server_id}?{u}&t=raw'
+        # 表情统一走后端接口：CDN 外链会过期且部分资源 AES 加密，
+        # 直接挂 <img> 会显示不出；由接口负责下载/解密/缓存
+        m['img'] = f'/api/media/emoji/{msg.server_id}?{u}'
     elif t in (MessageType.LinkMessage, MessageType.LinkMessage2, MessageType.LinkMessage4,
                MessageType.LinkMessage5, MessageType.LinkMessage6):
         m['title'] = getattr(msg, 'title', '')
@@ -696,6 +707,149 @@ def media_image(sid):
     if not out or not os.path.isfile(out):
         abort(404, '图片解密失败或文件不存在')
     return send_file(out, max_age=86400)
+
+
+from exporter.emoji_fetch import (fetch_emoji as _fetch_emoji,
+                                  image_ext as _emoji_ext,
+                                  find_cached as _emoji_cached,
+                                  save_emoji as _save_emoji)
+
+import re as _re
+_EMOJI_MD5_RE = _re.compile(r'^[0-9a-fA-F]{32}$')
+
+
+def _emoji_key(md5: str, sid) -> str:
+    """统一缓存键：合法 md5 用 md5，否则回退 sid（预下载与在线请求必须一致）。"""
+    return md5 if _EMOJI_MD5_RE.match(md5 or '') else f'sid_{sid}'
+
+
+@app.route('/api/media/emoji/<sid>')
+def media_emoji(sid):
+    try:
+        int(sid)                       # sid 必须是数字，避免异常 500
+    except (TypeError, ValueError):
+        abort(404, '无效的消息 ID')
+    username = request.args.get('u', '')
+    with DB_POOL.checkout() as database:
+        msg = _get_message(database, username, sid)
+        md5 = getattr(msg, 'md5', '') or ''
+        xml_url = getattr(msg, 'url', '') or ''
+        aes_key = cdn_url = ''
+        if md5:
+            try:
+                info = database.emotion_db.get_emoji_info(md5) or {}
+                aes_key = info.get('aes_key') or ''
+                cdn_url = info.get('cdn_url') or ''
+            except Exception:
+                pass
+    url = cdn_url or xml_url
+    if url:
+        from html import unescape
+        url = unescape(url)               # XML 里取出的链接带 &amp;，需还原
+    if not url:
+        abort(404, '表情无可用来源（本地无记录且 XML 无链接）')
+    out_dir = os.path.join(CACHE_DIR, 'emoji')
+    name = f'e_{_emoji_key(md5, sid)}'   # md5 经校验，杜绝路径穿越
+    cached = _cached_media(out_dir, name)
+    if cached:
+        return send_file(cached, max_age=86400)
+    data = _fetch_emoji(url, aes_key)
+    if not data:
+        abort(404, '表情下载或解密失败（CDN 可能已过期）')
+    final = _save_emoji(data, out_dir, name)
+    if final and os.path.isfile(final):
+        return send_file(final, max_age=86400)
+    # 落盘失败（目录只读等）：用内存响应，避免 send_file 指向不存在的文件
+    return send_file(io.BytesIO(data), mimetype='image/' + _emoji_ext(data),
+                     max_age=86400)
+
+
+# ─── 全量预下载表情包 ───
+EMOJI_PREFETCH = {'running': False, 'total': 0, 'done': 0,
+                  'ok': 0, 'skip': 0, 'fail': 0}
+_EMOJI_PREFETCH_LOCK = threading.Lock()
+
+
+def _emoji_prefetch_worker():
+    """遍历全部会话的表情消息，逐个下载/解密并缓存到 media_cache/emoji。
+    DB 只在前半段（枚举+查 emotion 表）占用，下载阶段不占连接池。"""
+    try:
+        with DB_POOL.checkout() as database:
+            tasks = []
+            seen = set()
+            for s in database.get_session():
+                u = s[0] if isinstance(s, (tuple, list)) else s['username']
+                try:
+                    msgs = database.get_messages(u, (0, 2 ** 62))
+                except Exception:
+                    continue
+                for m in msgs:
+                    if int(getattr(m, 'type', 0) or 0) != int(MessageType.Emoji):
+                        continue
+                    md5 = getattr(m, 'md5', '') or ''
+                    key = _emoji_key(md5, m.server_id)   # 与在线接口统一缓存键
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    aes = cdn = ''
+                    if md5:
+                        try:
+                            info = database.emotion_db.get_emoji_info(md5) or {}
+                            aes = info.get('aes_key') or ''
+                            cdn = info.get('cdn_url') or ''
+                        except Exception:
+                            pass
+                    tasks.append((key, cdn or (getattr(m, 'url', '') or ''), aes))
+        EMOJI_PREFETCH.update(total=len(tasks), done=0, ok=0, skip=0, fail=0)
+        out_dir = os.path.join(CACHE_DIR, 'emoji')
+        logger.info('表情包预下载开始，共 %d 个', len(tasks))
+        done_cnt = [0]
+        lock = threading.Lock()
+
+        def _one(task):
+            key, url, aes = task
+            try:
+                if _emoji_cached(out_dir, f'e_{key}'):
+                    with lock:
+                        EMOJI_PREFETCH['skip'] += 1
+                    return
+                data = _fetch_emoji(url, aes) if url else b''
+                ok = bool(data) and bool(_save_emoji(data, out_dir, f'e_{key}'))
+                with lock:
+                    if ok:
+                        EMOJI_PREFETCH['ok'] += 1
+                    else:
+                        EMOJI_PREFETCH['fail'] += 1
+            finally:
+                with lock:
+                    done_cnt[0] += 1
+                    EMOJI_PREFETCH['done'] = done_cnt[0]
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for _ in pool.map(_one, tasks):
+                pass
+        logger.info('表情包预下载结束：新下 %d / 已有 %d / 失败 %d / 共 %d',
+                    EMOJI_PREFETCH['ok'], EMOJI_PREFETCH['skip'],
+                    EMOJI_PREFETCH['fail'], EMOJI_PREFETCH['total'])
+    except Exception as e:
+        logger.exception('表情包预下载异常: %s', e)
+    finally:
+        EMOJI_PREFETCH['running'] = False
+
+
+@app.route('/api/emoji/prefetch', methods=['POST'])
+def emoji_prefetch_start():
+    with _EMOJI_PREFETCH_LOCK:          # 检查+置位原子化，防并发双击启动两个 worker
+        if EMOJI_PREFETCH['running']:
+            return jsonify({'ok': False, 'msg': '已在进行中'})
+        EMOJI_PREFETCH.update(running=True, total=0, done=0, ok=0, skip=0, fail=0)
+        threading.Thread(target=_emoji_prefetch_worker, daemon=True).start()
+    return jsonify({'ok': True})
+
+
+@app.route('/api/emoji/prefetch/status')
+def emoji_prefetch_status():
+    return jsonify(EMOJI_PREFETCH)
 
 
 def _video_thumb_file(msg):
@@ -960,6 +1114,7 @@ def _run_html_export(job_id, username, contact, time_range, start_d, end_d, out_
                                 progress_callback=lambda p: job.update(
                                     progress=min(99, max(1, round(p * 100))),
                                     beat=time.time()))
+        exporter.emoji_cache_dir = os.path.join(CACHE_DIR, 'emoji')  # 复用已预下载的表情
         exporter.start()
         job.update(progress=99, beat=time.time())  # 导出完成，进入打包阶段
         html_root = os.path.join(work, '聊天记录')

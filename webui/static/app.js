@@ -1,4 +1,4 @@
-/* ═══════════════ 留痕 WebUI 前端逻辑 ═══════════════ */
+/* ═══════════════ 流忆 WebUI 前端逻辑 ═══════════════ */
 const $ = (sel) => document.querySelector(sel);
 const msgScroll = $('#msgScroll');
 const msgList = $('#msgList');
@@ -21,6 +21,16 @@ let customExportDir = '';     // UI 里自定义的导出根目录（空 = 未�
 let calendarDates = new Set(); // 有聊天记录的日期 'YYYY-MM-DD'
 let calYear, calMonth;         // 日历当前显示的年月
 let calSelected = '';
+
+/* ═══════════ 显示模式（浅色 / 深色） ═══════════ */
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem('liuyi-theme', theme); } catch (e) { /* 忽略 */ }
+}
+applyTheme(document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+$('#themeFab').onclick = () => {
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+};
 
 /* ═══════════ 工具 ═══════════ */
 function toast(text, ms = 2600) {
@@ -82,6 +92,28 @@ function renderSyncStatus() {
   if (s.wechat_running) { pill.className = 'conn-pill ok'; $('#connText').textContent = '微信已登录'; }
   else { pill.className = 'conn-pill bad'; $('#connText').textContent = '微信未登录'; }
   pill.title = s.wechat_running ? '微信连接状态' : '微信未登录，点击重新检测';
+
+  /* ── 左上角：当前账号头像 + 昵称（服务端有占位兜底） ── */
+  const me = s.me || {};
+  const meName = $('#meName');
+  const displayName = me.name || me.wxid || '微信用户';
+  meName.textContent = displayName;
+  meName.title = me.wxid && me.wxid !== displayName ? `${displayName}（${me.wxid}）` : displayName;
+  const av = $('#meAvatar');
+  if (me.wxid && av.dataset.wxid !== me.wxid) {
+    av.dataset.wxid = me.wxid;
+    av.src = `/api/avatar/${encodeURIComponent(me.wxid)}`;
+    av.title = displayName;
+    av.style.display = '';
+    $('#meAvatarFallback').style.display = 'none';
+  } else if (!me.wxid && av.dataset.wxid !== '') {
+    av.dataset.wxid = '';
+    av.removeAttribute('src');
+    av.style.display = 'none';
+    const fb = $('#meAvatarFallback');
+    fb.textContent = displayName[0] || '微';
+    fb.style.display = 'flex';
+  }
 
   $('#autoChk').checked = !!s.auto;
   $('#ghChk').checked = s.sync_gh !== false;
@@ -177,7 +209,7 @@ async function manualSync() {
     await loadSyncStatus();
     const n = r.sessions_total ?? (r.sessions || []).length;
     if (n) {
-      toast(`同步完成：${n} 个会话有新消息`);
+      toast(`同步完成：${n} 个会话有新消息` + (r.skipped ? `（${r.skipped} 个数据库同步失败已跳过，下次同步自动补上）` : ''), r.skipped ? 6000 : 2600);
       showSyncResult(r);
       // 当前打开的会话若有更新则刷新
       if (currentSession && unreadSet.has(currentSession.username)) openSession(currentSession, true);
@@ -213,7 +245,11 @@ function showSyncResult(r) {
   KIND_ORDER.filter(k => kinds[k]).forEach(k => {
     html += `<span class="sr-chip sr-chip-${k}">${KIND_LABEL[k]} <b>${kinds[k]}</b></span>`;
   });
-  if (r.skipped) html += `<span class="sr-chip">跳过 <b>${r.skipped}</b> 个</span>`;
+  if (r.skipped) {
+    html += `<span class="sr-chip sr-chip-skip">跳过 <b>${r.skipped}</b> 个</span>`;
+    const files = (r.skipped_files || []).map(([f, why]) => `${f}（${why}）`).join('、');
+    if (files) html += `<div class="sr-note">以下数据库本次未能同步（微信可能正在写入，已重试仍失败，下次同步自动补上）：${esc(files)}</div>`;
+  }
   html += `</div>`;
   if (r.error) html += `<div class="sr-error">${esc(r.error)}</div>`;
   if (!ss.length) {
@@ -270,11 +306,53 @@ function toggleSyncPop(show) {
   const open = show ?? pop.classList.contains('hidden');
   pop.classList.toggle('hidden', !open);
   $('#btnSyncGear').classList.toggle('active', open);
-  if (open) renderSyncStatus();
+  if (open) { renderSyncStatus(); pollEmojiPrefetch(); }
 }
 $('#btnSyncGear').onclick = (e) => { e.stopPropagation(); toggleSyncPop(); };
 $('#syncGearPop').onclick = (e) => e.stopPropagation();
 document.addEventListener('click', () => toggleSyncPop(false));
+
+/* ═══════════ 全量预下载表情包 ═══════════ */
+let emojiPreTimer = null;
+async function pollEmojiPrefetch() {
+  const btn = $('#emojiPreBtn'), hint = $('#emojiPreHint');
+  if (!btn) return false;
+  let st;
+  try { st = await (await fetch('/api/emoji/prefetch/status')).json(); }
+  catch (e) {
+    btn.disabled = false; btn.textContent = '预下载全部表情包';
+    return false;   // 请求失败：恢复 UI，不安排下一轮轮询
+  }
+  if (st.running) {
+    btn.disabled = true;
+    btn.textContent = st.total ? `下载中 ${st.done}/${st.total}` : '扫描聊天记录…';
+    hint.textContent = st.total
+      ? `已缓存 ${st.ok + st.skip}（新下 ${st.ok}，失败 ${st.fail}）`
+      : '';
+    if (!emojiPreTimer) {
+      emojiPreTimer = setTimeout(() => { emojiPreTimer = null; pollEmojiPrefetch(); }, 1000);
+    }
+    return false;
+  }
+  btn.disabled = false;
+  btn.textContent = '预下载全部表情包';
+  if (st.total) {
+    hint.textContent = `上次完成：共 ${st.total} 个，新下 ${st.ok}，已有 ${st.skip}` +
+      (st.fail ? `，失败 ${st.fail}（多为 CDN 已过期）` : '');
+  }
+  return true;
+}
+$('#emojiPreBtn').onclick = async (e) => {
+  e.stopPropagation();
+  try {
+    const r = await fetch('/api/emoji/prefetch', { method: 'POST' });
+    if (!r.ok) { toast('表情预下载启动失败'); return; }
+    const j = await r.json();
+    if (j.ok === false) { toast(j.msg || '表情预下载已在进行中'); pollEmojiPrefetch(); return; }
+    toast('表情包预下载已开始，可关闭弹窗，后台继续');
+    pollEmojiPrefetch();
+  } catch (err) { toast('网络错误'); }
+};
 
 /* ═══════════ 会话列表 ═══════════ */
 async function loadSessions(retry = 2) {

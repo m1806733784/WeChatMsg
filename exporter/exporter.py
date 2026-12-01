@@ -496,33 +496,33 @@ def copy_file(source_file, destination_file):
             # logger.info(f'复制:{destination_file}')
 
 
-def download_emojis(emoji_tasks: List[Tuple[str, str, str]]) -> None:
+def download_emojis(emoji_tasks) -> None:
     """
-    多线程下载表情包到本地（HTML 离线可看）
-    :param emoji_tasks: List[(url, 输出目录, 文件名md5)]
-    :return: None；下载成功生成 <md5>.gif 或 <md5>.png
+    多线程下载表情包到本地（HTML 离线可看），走共享下载/解密管线
+    （unescape、emotion 密钥 AES 解密、魔数校验，见 exporter/emoji_fetch.py）
+    :param emoji_tasks: List[(url, 输出目录, 文件名md5)] 或 [(url, 输出目录, 文件名md5, aes_key)]
+    :return: None；下载成功生成 <md5>.gif / .png / .jpg / .webp
     """
-    import requests
+    from exporter.emoji_fetch import fetch_emoji, image_ext
     if len(emoji_tasks) < 1:
         return
-    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
 
-    def _download(url, output_dir, name):
+    def _download(url, output_dir, name, aes_key=''):
         try:
             os.makedirs(output_dir, exist_ok=True)
-            rsp = requests.get(url, headers=headers, timeout=8)
-            if rsp.status_code != 200 or not rsp.content:
+            data = fetch_emoji(url, aes_key)
+            if not data:
                 return False
-            ext = 'gif' if rsp.content[:3] == b'GIF' else 'png'
+            ext = image_ext(data)
             with open(os.path.join(output_dir, f'{name}.{ext}'), 'wb') as f:
-                f.write(rsp.content)
+                f.write(data)
             return True
         except Exception:
             return False
 
     with ThreadPoolExecutor(max_workers=8) as executor:
-        futures = [executor.submit(_download, url, out_dir, name)
-                   for url, out_dir, name in emoji_tasks if url]
+        futures = [executor.submit(_download, *task)
+                   for task in emoji_tasks if task[0]]
         for future in as_completed(futures):
             future.result()
 

@@ -71,32 +71,42 @@ def find_v2_codes():
 
 def get_v2_keys():
     """返回候选 [(aes_key, xor_key)]，来自 MMKV 派生 + xor_key 交叉验证。
-    派生结果持久化到磁盘，供多进程子进程（如批量图片导出）使用。"""
+    派生结果持久化到磁盘，供多进程子进程（如批量图片导出）使用。
+    缓存必须与当前账号 wxid 匹配；Me() 未初始化（占位 wxid）时不读也不写缓存，
+    防止占位 wxid 派生的假密钥污染缓存导致全部图片解密失败。"""
     global _v2_key_cache
-    if _v2_key_cache:
+    import hashlib
+    try:
+        from wxManager.model import Me
+        wxid = clean_wxid(Me().wxid or '')
+    except Exception:
+        wxid = ''
+    # 占位 wxid（Me 未初始化）：不信任内存/磁盘缓存，也不落盘
+    if not wxid or wxid == 'wxid_00112233':
+        return []
+    # 内存缓存按 wxid 命中（decode 每个文件都会调用，避免反复读盘）
+    if _v2_key_cache and getattr(get_v2_keys, '_wxid', None) == wxid:
         return _v2_key_cache
-    # 先读磁盘缓存（多进程子进程走这里）
+    # 先读磁盘缓存（多进程子进程走这里），wxid 不匹配视为污染，丢弃重派生
     try:
         import json
         if os.path.isfile(_V2_CACHE_FILE):
             with open(_V2_CACHE_FILE, encoding='utf-8') as f:
                 data = json.load(f)
-            _v2_key_cache = [(k.encode(), x) for k, x in data['keys']]
-            return _v2_key_cache
+            if data.get('wxid') == wxid:
+                _v2_key_cache = [(k.encode(), x) for k, x in data['keys']]
+                get_v2_keys._wxid = wxid
+                return _v2_key_cache
     except Exception:
         pass
-    import hashlib
-    wxid = ''
-    try:
-        from wxManager.model import Me
-        wxid = clean_wxid(Me().wxid or '')
-    except Exception:
-        pass
-    if not wxid:
-        return []
+    # 账号切换：先清空上一账号残留，否则新账号无 code 时旧密钥会被当作新账号的写盘
+    _v2_key_cache.clear()
     for code in find_v2_codes():
         aes_key = hashlib.md5(f'{code}{wxid}'.encode()).hexdigest()[:16].encode()
         _v2_key_cache.append((aes_key, code & 0xFF))
+    if not _v2_key_cache:
+        return []
+    get_v2_keys._wxid = wxid
     # 写磁盘缓存
     try:
         import json
