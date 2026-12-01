@@ -9,11 +9,14 @@
 @Description : 
 """
 import base64
+import binascii
 import re
 import traceback
 
 import xmltodict
+from xml.parsers.expat import ExpatError
 from google.protobuf.json_format import MessageToDict
+from google.protobuf.message import DecodeError
 
 from wxManager.log import logger
 from wxManager.parser.util.protocbuf import emoji_desc_pb2
@@ -35,13 +38,14 @@ def parser_emoji(xml_content):
 
     # 只转义裸 &，避免把已有的 &amp; 变成 &amp;amp;（二次转义破坏合法 XML）
     xml_content = re.sub(r'&(?!(?:amp|lt|gt|quot|#)\b)', '&amp;', xml_content.strip())
+    xml_dict = {}
     try:
         xml_dict = xmltodict.parse(xml_content)
-    except:
+    except (ExpatError, ValueError, TypeError, KeyError, AttributeError):
         try:
             xml_content = extract_msg(xml_content)
             xml_dict = xmltodict.parse(xml_content)
-        except:
+        except (ExpatError, ValueError, TypeError, KeyError, AttributeError):
             pass
     try:
         emoji_dic = xml_dict.get('msg', {}).get('emoji', {})
@@ -84,11 +88,11 @@ def parser_emoji(xml_content):
             'height': emoji_dic.get('@height', 0),
             'desc': desc,
         }
-    except:
+    except (ExpatError, DecodeError, binascii.Error, ValueError, TypeError,
+            KeyError, IndexError, AttributeError):
         logger.error(traceback.format_exc())
         logger.error(xml_content)
-    finally:
-        return result
+    return result
 
 
 if __name__ == '__main__':

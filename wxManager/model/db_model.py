@@ -85,7 +85,7 @@ class DataBaseBase:
                 else:
                     if self.DB:
                         self.DB.close()
-            except:
+            except sqlite3.Error:
                 print(traceback.format_exc())
             finally:
                 pass

@@ -206,10 +206,9 @@ class ExporterBase(ExporterBaseBase):
         try:
             with open(avatar_path, 'wb') as f:
                 f.write(avatar_buffer)
-        except:
+        except (OSError, TypeError):
             logger.error(traceback.format_exc())
-        finally:
-            return avatar_path
+        return avatar_path
 
     def get_avatar_path(self, message: Message, is_absolute_path=False) -> str | int:
         """
@@ -488,7 +487,7 @@ def copy_file(source_file, destination_file):
         try:
             # logger.info(f'开始复制:{destination_file}')
             shutil.copy(source_file, destination_file)
-        except:
+        except (OSError, shutil.Error):
             pass
             # logger.error(traceback.format_exc())
         finally:

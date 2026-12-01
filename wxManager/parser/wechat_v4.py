@@ -11,13 +11,17 @@
 import hashlib
 import html
 import os.path
+import threading
 from collections import OrderedDict
+from contextlib import contextmanager
+from xml.parsers.expat import ExpatError
 
 from abc import ABC, abstractmethod
 
 import xmltodict
 import zstandard as zstd
 from google.protobuf.json_format import MessageToDict
+from google.protobuf.message import DecodeError
 
 from wxManager.model.message import VoipMessage, BusinessCardMessage, MergedMessage, WeChatVideoMessage, \
     PositionMessage, TransferMessage, RedEnvelopeMessage, FavNoteMessage, PatMessage
@@ -46,7 +50,7 @@ def decompress(data):
         dctx = zstd.ZstdDecompressor()  # 创建解压对象
         x = dctx.decompress(data).strip(b'\x00').strip()
         return x.decode('utf-8').strip()
-    except:
+    except (zstd.ZstdError, ValueError, UnicodeDecodeError):
         return ''
 
 
@@ -95,11 +99,29 @@ class MessageFactory(ABC):
         pass
 
 
-# 单例基类
+class _ParseState:
+    """一次消息解析所需的上下文：只属于当前线程/当前请求。"""
+
+    __slots__ = ('contacts', 'messages', 'shared_data')
+
+    def __init__(self):
+        self.contacts = {}
+        self.messages = LimitedDict(100)
+        self.shared_data = None
+
+
+# 单例工厂本身无可变状态；解析上下文按线程隔离，避免并发请求互相覆盖联系人/消息缓存。
 class Singleton:
     _instances = {}
-    contacts = {}
-    messages = LimitedDict(100)
+    _local = threading.local()
+
+    @classmethod
+    def _state(cls) -> _ParseState:
+        state = getattr(cls._local, 'state', None)
+        if state is None:
+            state = _ParseState()
+            cls._local.state = state
+        return state
 
     def __new__(cls, *args, **kwargs):
         if cls not in cls._instances:
@@ -107,25 +129,45 @@ class Singleton:
         return cls._instances[cls]
 
     @classmethod
+    @contextmanager
+    def parse_context(cls, contacts):
+        """绑定本次解析的联系人集合，退出时恢复上层上下文（支持嵌套）。
+
+        消息缓存按线程保留：server_id 全局唯一，引用消息可跨批次命中，且 LimitedDict
+        已限制上限；联系人集合则必须隔离，否则并发请求会互相覆盖备注/头像。
+        """
+        state = cls._state()
+        previous = state.contacts
+        state.contacts = dict(contacts)
+        try:
+            yield state
+        finally:
+            state.contacts = previous
+
+    @property
+    def contacts(self):
+        return self._state().contacts
+
+    @classmethod
     def set_shared_data(cls, data):
-        cls._shared_data = data
+        cls._state().shared_data = data
 
     @classmethod
     def get_shared_data(cls):
-        return cls._shared_data
+        return cls._state().shared_data
 
     @classmethod
     def set_contacts(cls, contacts):
-        cls.contacts.update(contacts)
+        cls._state().contacts.update(contacts)
 
     @classmethod
     def get_contact(cls, wxid, database_manager: DataBaseInterface):
-        if wxid in cls.contacts:
-            return cls.contacts[wxid]
-        else:
-            contact = database_manager.get_contact_by_username(wxid)
-            cls.contacts[wxid] = contact
-            return contact
+        contacts = cls._state().contacts
+        if wxid in contacts:
+            return contacts[wxid]
+        contact = database_manager.get_contact_by_username(wxid)
+        contacts[wxid] = contact
+        return contact
 
     @classmethod
     def get_message_by_server_id(cls, server_id, username, manager):
@@ -149,8 +191,9 @@ class Singleton:
             return msg
         if server_id and isinstance(server_id, str):
             server_id = int(server_id)
-        if server_id in cls.messages:
-            return cls.messages.get(server_id)
+        messages = cls._state().messages
+        if server_id in messages:
+            return messages.get(server_id)
         else:
             msg = manager.get_message_by_server_id(username, server_id)  # todo 非常耗时
             if msg:
@@ -176,12 +219,12 @@ class Singleton:
 
     @classmethod
     def reset_messages(cls):
-        cls.messages = LimitedDict(100)   # 保持淘汰上限，避免长期运行内存无界增长
+        cls._state().messages = LimitedDict(100)   # 保持淘汰上限，避免长期运行内存无界增长
 
     @classmethod
     def add_message(cls, message: Message):
         if message:
-            cls.messages[message.server_id] = message
+            cls._state().messages[message.server_id] = message
 
     def common_attribute(self, message, username, manager):
         is_sender = message[4] == Me().wxid
@@ -263,7 +306,7 @@ class ImageMessageFactory(MessageFactory, Singleton):
             width = image_info.get('width', 0)
             height = image_info.get('height', 0)
             filename = image_info.get('filename', '').strip().strip('"').strip()
-        except:
+        except (DecodeError, TypeError, ValueError, AttributeError, KeyError, IndexError):
             pass
         if not filename:
             try:
@@ -273,7 +316,7 @@ class ImageMessageFactory(MessageFactory, Singleton):
                 # 转换为 JSON 格式
                 packed_info_data = MessageToDict(packed_info_data_proto)
                 filename = packed_info_data.get('filename', '').strip().strip('"').strip()
-            except:
+            except (DecodeError, TypeError, ValueError, AttributeError, KeyError, IndexError):
                 pass
         msg = ImageMessage(
             local_id=message[0],
@@ -360,7 +403,7 @@ class VideoMessageFactory(MessageFactory, Singleton):
             width = image_info.get('width', 0)
             height = image_info.get('height', 0)
             filename = image_info.get('filename', '').strip().strip('"').strip()
-        except:
+        except (DecodeError, TypeError, ValueError, AttributeError, KeyError, IndexError):
             pass
         msg = VideoMessage(
             local_id=message[0],
@@ -800,7 +843,7 @@ class SystemMessageFactory(MessageFactory, Singleton):
             try:
                 dic = xmltodict.parse(message_content)
                 message_content = dic.get('sysmsg', {}).get('revokemsg', {}).get('content', '')
-            except:
+            except (ExpatError, ValueError, TypeError, AttributeError, KeyError):
                 pass
             # logger.error(message_content)
         else:
@@ -895,7 +938,7 @@ class FileMessageFactory(MessageFactory, Singleton):
                 image_info = packed_info_data.get('fileInfo', {})
                 file_info = image_info.get('fileInfo', {})
                 filename = file_info.get('filename', '').strip()
-            except:
+            except (DecodeError, TypeError, ValueError, AttributeError, KeyError, IndexError):
                 pass
         msg = FileMessage(
             local_id=message[0],

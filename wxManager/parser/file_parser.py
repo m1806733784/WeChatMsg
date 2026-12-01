@@ -10,6 +10,7 @@
 """
 
 import xmltodict
+from xml.parsers.expat import ExpatError
 
 from wxManager.log import logger
 
@@ -51,10 +52,9 @@ def parse_video(xml_content):
             'length': video_dic.get('@playlength', 0),
             'size': video_dic.get('@length', 0)
         }
-    except:
+    except (ExpatError, ValueError, TypeError, KeyError, AttributeError):
         logger.error(f'视频解析失败\n{xml_content}')
-    finally:
-        return result
+    return result
 
 
 if __name__ == '__main__':

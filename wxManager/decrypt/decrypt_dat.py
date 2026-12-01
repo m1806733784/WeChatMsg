@@ -258,7 +258,7 @@ def get_code(dat_read):
             head_index = head_index + 1
         print("not jpg, png, gif")
         return -1, -1
-    except:
+    except (ValueError, IndexError, struct.error):
         return -1, -1
 
 

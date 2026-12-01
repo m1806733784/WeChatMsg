@@ -33,6 +33,7 @@ from wxManager.parser.wechat_v4 import FACTORY_REGISTRY, Singleton
 from wxManager.log import logger
 from wxManager.parser.util.protocbuf import contact_pb2
 from google.protobuf.json_format import MessageToDict
+from google.protobuf.message import DecodeError
 
 
 def decompress(data):
@@ -41,30 +42,58 @@ def decompress(data):
     return x.decode('utf-8')
 
 
-def parser_messages(messages, username, db_dir=''):
+# 每个 worker 进程只初始化一套数据库连接，避免每批消息重复打开 9 个库且不关闭。
+_WORKER_CONTEXT = None
+
+
+def _init_message_worker(db_dir):
+    """ProcessPoolExecutor initializer：进程内复用一套只读数据库接口。"""
+    global _WORKER_CONTEXT
     context = DataBaseV4()
-    context.init_database(db_dir)
-    if username.endswith('@chatroom'):
-        contacts = context.get_chatroom_members(username)
-    else:
-        contacts = {
-            Me().wxid: context.get_contact_by_username(Me().wxid),
-            username: context.get_contact_by_username(username)
-        }
-    # FACTORY_REGISTRY[-1].set_contacts(contacts) # 不知道为什么用对象修改类属性每个实例对象的contacts不一样
-    Singleton.set_contacts(contacts)
-
-    for message in messages:
-        type_ = message[2]
-        if type_ not in FACTORY_REGISTRY:
-            type_ = -1
-        yield FACTORY_REGISTRY[type_].create(message, username, context)
+    if not context.init_database(db_dir):
+        context.close()
+        raise RuntimeError(f'消息解析 worker 数据库初始化失败: {db_dir}')
+    _WORKER_CONTEXT = context
 
 
-def _process_messages_batch(messages_batch, username, db_dir) -> List:
-    """Helper function to process a batch of messages."""
+def _close_message_worker():
+    """ProcessPoolExecutor finalizer：进程退出前释放连接。"""
+    global _WORKER_CONTEXT
+    if _WORKER_CONTEXT is not None:
+        _WORKER_CONTEXT.close()
+        _WORKER_CONTEXT = None
+
+
+def parser_messages(messages, username, db_dir='', context=None):
+    """解析消息。context 可由进程池 worker 注入；自建时负责在结束时关闭。"""
+    owns_context = context is None
+    if owns_context:
+        context = DataBaseV4()
+    try:
+        if owns_context:
+            context.init_database(db_dir)
+        if username.endswith('@chatroom'):
+            contacts = context.get_chatroom_members(username)
+        else:
+            contacts = {
+                Me().wxid: context.get_contact_by_username(Me().wxid),
+                username: context.get_contact_by_username(username)
+            }
+        with Singleton.parse_context(contacts):
+            for message in messages:
+                type_ = message[2]
+                if type_ not in FACTORY_REGISTRY:
+                    type_ = -1
+                yield FACTORY_REGISTRY[type_].create(message, username, context)
+    finally:
+        if owns_context:
+            context.close()
+
+
+def _process_messages_batch(messages_batch, username) -> List:
+    """worker 入口：使用进程初始化时建立的连接，不再每批重开数据库。"""
     processed = []
-    for message in parser_messages(messages_batch, username, db_dir):
+    for message in parser_messages(messages_batch, username, context=_WORKER_CONTEXT):
         processed.append(message)
     return processed
 
@@ -165,15 +194,15 @@ class DataBaseV4(DataBaseInterface):
             # for batch in raw_message_batches:
             #     print(len(batch))
 
-            with ProcessPoolExecutor(max_workers=min(len(raw_message_batches), 16)) as executor:
-                # Submit tasks
-                future_to_batch = {
-                    executor.submit(_process_messages_batch, batch, username_, self.db_dir): batch
-                    for batch in raw_message_batches
-                }
-
-                # Collect results
-                for future in future_to_batch.keys():
+            with ProcessPoolExecutor(
+                    max_workers=min(len(raw_message_batches), 16),
+                    initializer=_init_message_worker,
+                    initargs=(self.db_dir,),
+                    finalizer=_close_message_worker,
+            ) as executor:
+                futures = [executor.submit(_process_messages_batch, batch, username_)
+                           for batch in raw_message_batches]
+                for future in futures:
                     res.extend(future.result())
 
         et = time.time()
@@ -262,7 +291,10 @@ class DataBaseV4(DataBaseInterface):
             message = self.biz_message_db.get_message_by_server_id(username, server_id)
         if message:
             messages_iter = parser_messages([message], username, self.db_dir)
-            return next(messages_iter)
+            try:
+                return next(messages_iter, None)
+            finally:
+                messages_iter.close()  # 只取一条，主动结束生成器以恢复解析上下文并释放连接
         return None
 
     def get_messages_by_type(
@@ -287,14 +319,15 @@ class DataBaseV4(DataBaseInterface):
                 res.append(message)
         else:
             raw_message_batches = split_list(messages, len(messages) // 10000 + 1)
-            with ProcessPoolExecutor(max_workers=min(len(raw_message_batches), 16)) as executor:
-                # Submit tasks
-                future_to_batch = {
-                    executor.submit(_process_messages_batch, batch, username_, self.db_dir): batch
-                    for batch in raw_message_batches
-                }
-                # Collect results
-                for future in future_to_batch.keys():
+            with ProcessPoolExecutor(
+                    max_workers=min(len(raw_message_batches), 16),
+                    initializer=_init_message_worker,
+                    initargs=(self.db_dir,),
+                    finalizer=_close_message_worker,
+            ) as executor:
+                futures = [executor.submit(_process_messages_batch, batch, username_)
+                           for batch in raw_message_batches]
+                for future in futures:
                     res.extend(future.result())
         res.sort()
         return res
@@ -382,7 +415,7 @@ class DataBaseV4(DataBaseInterface):
                 signature = detail.get('signature', '')
                 region = (detail.get('country', ''), detail.get('province', ''), detail.get('city', ''))
                 label_list = self.contact_db.get_labels(detail.get('labelList')).split(',')
-            except:
+            except (DecodeError, TypeError, ValueError, AttributeError, KeyError, IndexError):
                 pass
                 # logger.error(f'{wxid} {contact_info_list[5]}联系人解析失败\n{contact_info_list[10]}')
         contact = Contact(

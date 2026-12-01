@@ -10,6 +10,7 @@
 """
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import traceback
@@ -116,7 +117,7 @@ class MediaDB(DataBaseBase):
                     increase_data(db_path, cursor, db, 'VoiceInfo', 'svr_id')
                     increase_data(db_path, cursor, db, 'Name2Id', 'user_name')
                     increase_update_data(db_path, cursor, db, 'Timestamp', 'timestamp')
-                except:
+                except sqlite3.Error:
                     print(f"数据库操作错误: {traceback.format_exc()}")
                     db.rollback()
 

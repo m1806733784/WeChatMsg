@@ -13,6 +13,7 @@ from typing import List
 from datetime import datetime
 
 import xmltodict
+from xml.parsers.expat import ExpatError
 
 
 class MessageType:
@@ -101,7 +102,7 @@ class Message:
     def to_json(self) -> dict:
         try:
             xml_dict = xmltodict.parse(self.xml_content)
-        except:
+        except (ExpatError, ValueError, TypeError, AttributeError):
             xml_dict = {}
         return {
             'type': str(self.type),
@@ -120,7 +121,7 @@ class Message:
     def to_text(self):
         try:
             return f'{self.type}\n{xmltodict.parse(self.xml_content)}'
-        except:
+        except (ExpatError, ValueError, TypeError, AttributeError):
             print(self.xml_content)
             return f'{self.type}\n{self.xml_content}'
 

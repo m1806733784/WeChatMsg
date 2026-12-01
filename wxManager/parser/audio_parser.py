@@ -9,6 +9,7 @@
 @Description : 
 """
 import xmltodict
+from xml.parsers.expat import ExpatError
 
 
 def parser_audio(xml_content):
@@ -25,14 +26,16 @@ def parser_audio(xml_content):
             'audio_length': voice_length,
             'audio_text': audio_text
         }
-    except:
-        if xml_content and ':' in xml_content:
-            voice_length = int(xml_content.split(':')[1])
-            result = {
-                'audio_length': voice_length
-            }
-    finally:
-        return result
+    except (ExpatError, ValueError, TypeError, KeyError, AttributeError):
+        try:
+            if xml_content and ':' in xml_content:
+                voice_length = int(xml_content.split(':')[1])
+                result = {
+                    'audio_length': voice_length
+                }
+        except (ValueError, IndexError):
+            pass
+    return result
 
 
 if __name__ == '__main__':

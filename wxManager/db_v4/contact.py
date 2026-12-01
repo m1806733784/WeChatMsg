@@ -9,6 +9,7 @@
 @Description : 
 """
 import os
+import sqlite3
 import traceback
 
 from wxManager.merge import increase_update_data, increase_data
@@ -24,7 +25,7 @@ class ContactDB(DataBaseBase):
             self.commit()
             cursor.close()
             return True
-        except:
+        except sqlite3.Error:
             return False
 
     def get_label_by_id(self, label_id) -> str:
@@ -40,7 +41,7 @@ class ContactDB(DataBaseBase):
                 return result[0]
             else:
                 return ''
-        except:
+        except (sqlite3.Error, IndexError):
             return ''
 
     def get_labels(self, label_id_list) -> str:
@@ -152,7 +153,7 @@ where username=?
             increase_update_data(db_path, self.cursor, self.DB, 'openim_appid', 'lang_id')
             # increase_update_data(db_path, self.cursor, self.DB, 'chat_room_member', 'room_id_')
             increase_data(db_path, self.cursor, self.DB, 'name2id', 'username')
-        except:
+        except sqlite3.Error:
             print(f"数据库操作错误: {traceback.format_exc()}")
             self.DB.rollback()
 

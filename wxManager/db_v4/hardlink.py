@@ -10,6 +10,7 @@
 """
 import hashlib
 import os
+import sqlite3
 import traceback
 from lxml import etree
 
@@ -43,7 +44,7 @@ def get_md5_from_xml(content, type_="img"):
             md5_value = None
         # print(md5_value)
         return md5_value
-    except:
+    except (OSError, TypeError, ValueError, AttributeError):
         logger.error(traceback.format_exc())
         logger.error(content)
         return None
@@ -63,7 +64,7 @@ class HardLinkDB(DataBaseBase):
             cursor.close()
             if row:
                 return row[0]
-        except:
+        except sqlite3.Error:
             pass
         return base  # 找不到时退回旧名，由上层异常兜底
 
@@ -79,7 +80,7 @@ class HardLinkDB(DataBaseBase):
                 cursor.execute(sql)
                 self.commit()
                 cursor.close()
-            except:
+            except sqlite3.Error:
                 pass
 
     def get_image_by_md5(self, md5: str):
@@ -276,7 +277,7 @@ class HardLinkDB(DataBaseBase):
             increase_data(db_path, self.cursor, self.DB, self.get_table_name('image_hardlink_info'), 'md5', exclude_column='_rowid_')
             increase_data(db_path, self.cursor, self.DB, self.get_table_name('video_hardlink_info'), 'md5', exclude_column='_rowid_')
             increase_data(db_path, self.cursor, self.DB, 'dir2id', 'username')
-        except:
+        except sqlite3.Error:
             print(f"数据库操作错误: {traceback.format_exc()}")
             self.DB.rollback()
 

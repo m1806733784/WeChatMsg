@@ -51,7 +51,7 @@ class Audio2TextDB(DataBaseBase):
             return True
         except sqlite3.IntegrityError:
             return False
-        except:
+        except sqlite3.Error:
             return False
 
     def merge(self, db_path):
@@ -61,6 +61,6 @@ class Audio2TextDB(DataBaseBase):
         try:
             # 获取列名
             increase_data(db_path, self.cursor, self.DB, 'Audio2Text', 'msgSvrId')
-        except:
+        except sqlite3.Error:
             print(f"数据库操作错误: {traceback.format_exc()}")
             self.DB.rollback()
