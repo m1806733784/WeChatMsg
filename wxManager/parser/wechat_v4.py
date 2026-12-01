@@ -176,7 +176,7 @@ class Singleton:
 
     @classmethod
     def reset_messages(cls):
-        cls.messages = {}
+        cls.messages = LimitedDict(100)   # 保持淘汰上限，避免长期运行内存无界增长
 
     @classmethod
     def add_message(cls, message: Message):
@@ -200,7 +200,7 @@ class Singleton:
             message_content = ':'.join(message_content.split(':')[1:]).strip()
         if message_content and message_content.startswith(username):
             # md 微信不知道在搞什么，弄一些乱七八糟的东西 4.0.3.22
-            message_content = message_content.strip(f'{username}:').replace('<?xml version="1.0"?>', '')
+            message_content = message_content.removeprefix(f'{username}:').replace('<?xml version="1.0"?>', '')
         return is_sender, wxid, message_content
 
 

@@ -29,12 +29,12 @@ def parser_emoji(xml_content):
     }
 
     def extract_msg(text):
-        # 使用正则表达式匹配第一个 <msg> 标签及其内容
-        pattern = r'(<msg>.*?</msg>)'
-        match = re.search(pattern, text)
-        return f'<msg>{match.group(0)}</msg>' if match else ''
+        # 正则已匹配完整 <msg>...</msg>，直接返回，不要再包一层造成嵌套
+        match = re.search(r'(<msg>.*?</msg>)', text)
+        return match.group(0) if match else ''
 
-    xml_content = xml_content.strip().replace('&', '&amp;')
+    # 只转义裸 &，避免把已有的 &amp; 变成 &amp;amp;（二次转义破坏合法 XML）
+    xml_content = re.sub(r'&(?!(?:amp|lt|gt|quot|#)\b)', '&amp;', xml_content.strip())
     try:
         xml_dict = xmltodict.parse(xml_content)
     except:

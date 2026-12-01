@@ -9,8 +9,14 @@
 @Description : 
 """
 import os
+import re
 import sqlite3
 import traceback
+
+
+def series_filename(db_file_name: str, i: int) -> str:
+    """把分片库名末尾的 _0.db 换成 _i.db（只动分片号，不碰路径里的其他 0）。"""
+    return re.sub(r'_0(\.db)$', f'_{i}\\1', db_file_name)
 
 
 class DataBaseBase:
@@ -35,7 +41,7 @@ class DataBaseBase:
             self.DB = []
             self.cursor = []
             for i in range(100):
-                new_file_name = db_file_name.replace('0', f'{i}')
+                new_file_name = series_filename(db_file_name, i)
                 db_path = os.path.join(db_dir, new_file_name)
                 if os.path.exists(db_path):
                     self.db_file_name.append(os.path.basename(new_file_name))
@@ -45,6 +51,8 @@ class DataBaseBase:
                     self.DB.append(DB)
                     self.cursor.append(cursor)
                     self.open_flag = True
+            if not self.DB:            # 一个分片都没找到：不要返回 True，否则后续 max_workers=0 抛 ValueError
+                return False
         else:
             self.DB = sqlite3.connect(db_path, check_same_thread=False)
             # '''创建游标'''

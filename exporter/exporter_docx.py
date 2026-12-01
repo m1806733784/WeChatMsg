@@ -299,6 +299,16 @@ class DocxExporter(ExporterBase):
                 continue
 
             if not self._is_running:
+                # 用户取消时，把当前未满一批的 doc 保存下来，避免尾部消息静默丢失
+                if selected_msg_cnt % self.msg_num_per_docx != 0:
+                    filename = os.path.join(origin_path, f"{self.contact.remark}_{docx_num}.docx")
+                    filename = get_new_filename(filename)
+                    try:
+                        doc.save(filename)
+                    except PermissionError:
+                        doc.save(os.path.join(origin_path, f"{self.contact.remark}_{docx_num}_{int(time.time())}.docx"))
+                    except Exception:
+                        pass
                 break
             selected_msg_cnt += 1
             type_ = message.type

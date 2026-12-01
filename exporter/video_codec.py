@@ -34,10 +34,29 @@ def probe_video_codec(path):
     """
     try:
         with open(path, 'rb') as f:
-            data = f.read(4 * 1024 * 1024)  # moov 通常在文件头部，4MB 足够
+            head = f.read(4 * 1024 * 1024)
+            # 非 faststart 的 mp4 把 moov 放在文件尾部，只读头部会漏检 HEVC
+            f.seek(0, os.SEEK_END)
+            total = f.tell()
+            if total > len(head):
+                tail_len = min(4 * 1024 * 1024, total - len(head))
+                f.seek(total - tail_len)
+                tail = f.read(tail_len)
+                codes = _walk_boxes(head)
+                # 尾部段可能以巨大 mdat 开头，线性 walk 会一次跳到段末；
+                # 直接定位 moov box 的魔数，从 box 起点（type 前 4 字节是 size）解析
+                pos = tail.find(b'moov')
+                if pos >= 4:
+                    codes |= _walk_boxes(tail[pos - 4:])
+                return codes
+            data = head
     except OSError:
         return set()
 
+    return _walk_boxes(data)
+
+
+def _walk_boxes(data):
     def walk(off, end):
         found = set()
         while off + 8 <= end:

@@ -506,7 +506,8 @@ class DataBaseV4(DataBaseInterface):
     # 联系人结束
 
     def get_favorite_items(self, time_range):
-        return self.favorite_db.get_items(time_range)
+        # v4 尚未迁移收藏夹库（favorite），保留接口但明确告知，避免 AttributeError 误导排查
+        raise NotImplementedError('微信 4.x 暂不支持收藏夹导出')
 
     def merge(self, db_dir):
         """

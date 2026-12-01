@@ -21,7 +21,7 @@ from typing import Tuple
 
 from wxManager import MessageType
 from wxManager.merge import increase_data, increase_update_data
-from wxManager.model.db_model import DataBaseBase
+from wxManager.model.db_model import DataBaseBase, series_filename
 
 
 def convert_to_timestamp_(time_input) -> int:
@@ -83,16 +83,20 @@ class MessageDB(DataBaseBase):
         table_name = f'Msg_{hashlib.md5(username.encode("utf-8")).hexdigest()}'
         if not self.table_exists(cursor, table_name):
             return None
+        params = []
+        where = ''
         if time_range:
             start_time, end_time = convert_to_timestamp(time_range)
+            where = 'where create_time>=? AND create_time<=?'
+            params = [start_time, end_time]
         sql = f'''
 select {MessageDB.columns}
 from {table_name} as msg
 join Name2Id on msg.real_sender_id = Name2Id.rowid
-{'where create_time>' + str(start_time) + ' AND create_time<' + str(end_time) if time_range else ''}
+{where}
 order by sort_seq
         '''
-        cursor.execute(sql)
+        cursor.execute(sql, params)
         result = cursor.fetchall()
         if result:
             return result
@@ -354,17 +358,21 @@ where server_id = ?
         table_name = f'Msg_{hashlib.md5(username.encode("utf-8")).hexdigest()}'
         if not self.table_exists(cursor, table_name):
             return None
+        local_type = get_local_type(type_)
+        params = [local_type]
+        where = 'where local_type=?'
         if time_range:
             start_time, end_time = convert_to_timestamp(time_range)
-        local_type = get_local_type(type_)
+            where += ' AND create_time>=? AND create_time<=?'
+            params += [start_time, end_time]
         sql = f'''
 select {MessageDB.columns}
 from {table_name} as msg
 join Name2Id on msg.real_sender_id = Name2Id.rowid
-where local_type=? {'and create_time>' + str(start_time) + ' AND create_time<' + str(end_time) if time_range else ''}
+{where}
 order by sort_seq
         '''
-        cursor.execute(sql, [local_type])
+        cursor.execute(sql, params)
         result = cursor.fetchall()
         if result:
             return result
@@ -413,7 +421,7 @@ order by sort_seq
 
         tasks = []
         for i in range(100):
-            db_path = db_file_name.replace('0', f'{i}')
+            db_path = series_filename(db_file_name, i)
             if os.path.exists(db_path):
                 # print('初始化数据库：', db_path)
                 file_name = os.path.basename(db_path)

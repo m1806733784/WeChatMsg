@@ -378,12 +378,18 @@ def do_sync(manual=False):
 
 
 def _auto_sync_loop():
+    """自动同步：每 3 秒探测开关，但按 SYNC['interval']（秒）控制实际同步节奏。"""
     while True:
         try:
-            if SYNC['auto'] and not SYNC['running']:
+            interval = max(15, int(SYNC.get('interval') or 60))
+            due = time.time() - SYNC['last_sync'] >= interval
+            if SYNC['auto'] and not SYNC['running'] and due:
                 do_sync()
-        except Exception:
-            pass
+        except Exception as e:
+            try:
+                logger.warning('自动同步循环异常: %s', e)
+            except Exception:
+                pass
         time.sleep(3)
 
 
@@ -1016,9 +1022,17 @@ def _messages_rows(username, time_range):
 
 
 def _prune_export_jobs(keep=20):
-    """只保留最近 keep 个任务记录（zip 文件不删）"""
-    while len(EXPORT_JOBS) > keep:
-        EXPORT_JOBS.pop(next(iter(EXPORT_JOBS)))
+    """只保留最近 keep 个任务记录（zip 文件不删），正在运行的任务绝不剔除。"""
+    if len(EXPORT_JOBS) <= keep:
+        return
+    # 从最旧的开始挑可剔除项；running/queued 的任务被前端轮询依赖，必须保留
+    for jid in list(EXPORT_JOBS):
+        if len(EXPORT_JOBS) <= keep:
+            break
+        job = EXPORT_JOBS[jid]
+        if job.get('status') in ('running', 'queued'):
+            continue
+        EXPORT_JOBS.pop(jid, None)
 
 
 # 这些扩展名本身已压缩，zip 打包用 STORED 直拷（大聊天记录打包提速一个量级）
@@ -1196,7 +1210,8 @@ def api_export_start():
             if os.path.isdir(cand):
                 legacy = cand
                 break
-    job_id = f'{int(time.time() * 1000)}_{username[-8:]}'
+    import secrets
+    job_id = f'{int(time.time() * 1000)}_{username[-8:]}_{secrets.token_hex(3)}'  # 随机后缀防快速重复点击碰撞
     job = {'status': 'running', 'error': None, 'name': username, 'filename': '', 'zip': '',
            'progress': 0, 'beat': time.time(),
            'contact': getattr(contact, 'remark', '') or getattr(contact, 'nickname', '') or username}

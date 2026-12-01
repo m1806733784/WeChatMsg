@@ -30,7 +30,8 @@ class HtmlExporter(ExporterBase):
     def export(self):
         print(f"【开始导出 HTML {self.contact.remark}】")
         f_name = '.html'
-        filename = os.path.join(self.origin_path, f'{self.contact.remark}{f_name}')
+        safe_remark = ''.join(c for c in (self.contact.remark or '') if c not in '\\/:*?"<>|') or 'contact'
+        filename = os.path.join(self.origin_path, f'{safe_remark}{f_name}')
         filename = get_new_filename(filename)
         # 获取当前脚本的目录
         current_dir = os.path.dirname(os.path.abspath(__file__))
